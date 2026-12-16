@@ -1,0 +1,99 @@
+# Positions with facts that any correct engine analysis agrees with.
+#
+# Used by tests/tools/engine/test_tools_engine.py, and meant to grow into the correctness suite
+# of system design v1, section 8. There are two kinds of case:
+#   - without `move`: analyze_position(fen) must match `expect`
+#   - with `move`:    evaluate_move(fen, move) must match `expect`
+#
+# `expect` keys, all optional:
+#   cp_range: [lo, hi]             the first line's centipawns, White's point of view
+#   best_move: SAN                 the first line's move, or evaluate_move's best_move
+#   mate: n                        the first line's mate distance, White's point of view
+#   game_over: {termination, winner}
+#   classification: [labels]       evaluate_move's classification is one of these
+#   refutation_starts: SAN         the first move of evaluate_move's refutation
+#   missed_mate: true | false
+
+- id: start
+  fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+  tags: [opening]
+  expect:
+    cp_range: [-60, 60]
+
+- id: back_rank_mate_white
+  fen: "6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1"
+  tags: [mate, back_rank]
+  expect:
+    best_move: "Ra8#"
+    mate: 1
+
+- id: back_rank_mate_black
+  fen: "r5k1/5ppp/8/8/8/8/5PPP/6K1 b - - 0 1"
+  tags: [mate, back_rank, black_to_move]
+  expect:
+    best_move: "Ra1#"
+    mate: -1
+
+- id: fools_mate
+  fen: "rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3"
+  tags: [game_over]
+  expect:
+    game_over: {termination: checkmate, winner: black}
+
+- id: stalemate
+  fen: "7k/5Q2/6K1/8/8/8/8/8 b - - 0 1"
+  tags: [game_over]
+  expect:
+    game_over: {termination: stalemate, winner: null}
+
+- id: bare_kings
+  fen: "8/8/8/4k3/8/8/8/4K3 w - - 0 1"
+  tags: [game_over]
+  expect:
+    game_over: {termination: insufficient_material, winner: null}
+
+- id: scandinavian_queen_blunder
+  fen: "rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2"
+  move: Qg4
+  tags: [opening, hanging_piece]
+  expect:
+    classification: [blunder]
+    refutation_starts: Bxg4
+
+- id: scandinavian_capture
+  fen: "rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2"
+  move: exd5
+  tags: [opening]
+  expect:
+    classification: [best, good]
+
+- id: black_reply_to_e4
+  fen: "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"
+  move: e5
+  tags: [opening, black_to_move]
+  expect:
+    classification: [best, good]
+
+- id: back_rank_mate_played
+  fen: "6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1"
+  move: Ra8#
+  tags: [mate, back_rank]
+  expect:
+    classification: [best]
+    missed_mate: false
+
+- id: back_rank_mate_missed
+  fen: "6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1"
+  move: h3
+  tags: [mate, back_rank]
+  expect:
+    best_move: "Ra8#"
+    missed_mate: true
+    classification: [inaccuracy, mistake, blunder]
+
+- id: promotion
+  fen: "8/4P1k1/8/8/8/8/8/4K3 w - - 0 1"
+  move: e8=Q
+  tags: [endgame, promotion]
+  expect:
+    classification: [best, good]

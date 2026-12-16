@@ -1,0 +1,34 @@
+# Local development services. Start: docker compose up -d   Stop: docker compose down
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: chesscoach
+      POSTGRES_PASSWORD: chesscoach
+      POSTGRES_DB: chesscoach
+    ports:
+      - "127.0.0.1:5432:5432" # localhost only: these are dev credentials
+    volumes:
+      # Postgres 18+ images keep data under /var/lib/postgresql/18/docker, so the
+      # volume goes on /var/lib/postgresql (not the older /var/lib/postgresql/data).
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chesscoach -d chesscoach"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:8
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  pgdata:

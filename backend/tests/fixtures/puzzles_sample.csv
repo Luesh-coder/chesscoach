@@ -1,0 +1,5 @@
+PuzzleId,FEN,Moves,Rating,RatingDeviation,Popularity,NbPlays,Themes,GameUrl,OpeningTags,DailyDate
+t0001,5k2/5ppp/8/8/8/8/5PPP/R5K1 b - - 0 1,f8g8 a1a8,650,76,95,4210,backRankMate endgame mate mateIn1 oneMove,https://lichess.org/abcdefgh#61,,
+t0002,r2k4/8/8/1N6/8/8/8/4K3 b - - 0 1,d8e8 b5c7 e8d7 c7a8,1180,78,91,1873,crushing endgame fork short,https://lichess.org/bcdefghi/black#80,,
+t0003,3rk3/8/8/8/8/8/8/3QK3 b - - 0 1,d8d4 d1d4,720,80,88,962,crushing endgame hangingPiece oneMove,https://lichess.org/cdefghij#90,,
+t0004,r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3,g8f6 h5f7,540,75,97,31007,attackingF2F7 mate mateIn1 oneMove opening,https://lichess.org/defghijk/black#6,Kings_Pawn_Game Kings_Pawn_Game_Other_variations,2025-06-01

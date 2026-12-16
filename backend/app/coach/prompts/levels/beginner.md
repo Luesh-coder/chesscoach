@@ -1,0 +1,1 @@
+The player is a beginner (rated under 1000). Give one idea at a time in plain words. Point to squares and pieces rather than long variations, and keep any line to two or three moves. Make clear what was given up and what it bought.

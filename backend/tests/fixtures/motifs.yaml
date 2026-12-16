@@ -1,0 +1,405 @@
+# Lines with known tactics, for tests/tools/motifs/test_detectors.py.
+#   expect: themes that must be found (theme -> the ply that creates it)
+#   absent: themes that must not be found anywhere in the line
+# Near misses sit next to the positives they imitate.
+
+- id: knight_fork_king_and_rook
+  fen: "r3k3/8/8/1N6/8/8/8/4K3 w - - 0 1"
+  line: [Nc7+]
+  expect: {fork: 1}
+
+- id: fork_but_the_knight_is_taken
+  fen: "r2qk3/8/8/1N6/8/8/8/4K3 w - - 0 1"
+  line: [Nc7+]
+  absent: [fork]
+
+- id: fork_of_defended_equal_pieces_is_not_a_fork
+  fen: "6k1/1p3p2/2b1b3/8/8/1N6/8/6K1 w - - 0 1"
+  line: [Nd4]
+  absent: [fork]
+
+- id: bishop_pins_knight_to_king
+  fen: "4k3/8/2n5/8/8/8/8/4KB2 w - - 0 1"
+  line: [Bb5]
+  expect: {pin: 1}
+
+- id: pin_where_the_bishop_is_simply_taken
+  fen: "4k3/8/p1n5/8/8/8/8/4KB2 w - - 0 1"
+  line: [Bb5]
+  absent: [pin]
+
+- id: pawn_attacks_the_pinned_knight
+  fen: "4k3/8/2n5/1B6/3P4/8/8/4K3 w - - 0 1"
+  line: [d5]
+  expect: {pin: 1}
+  absent: [fork]
+
+- id: rook_skewers_king_and_queen
+  fen: "q7/8/8/8/k7/8/8/1R2K3 w - - 0 1"
+  line: [Ra1+]
+  expect: {skewer: 1}
+
+- id: knight_uncovers_rook_attack_on_queen
+  fen: "4q1k1/8/8/8/4N3/8/8/4R1K1 w - - 0 1"
+  line: [Nc5]
+  expect: {discoveredAttack: 1}
+  absent: [discoveredCheck, doubleCheck]
+
+- id: knight_uncovers_check
+  fen: "4k3/8/8/8/4N3/8/8/4R1K1 w - - 0 1"
+  line: [Nc3+]
+  expect: {discoveredCheck: 1}
+  absent: [doubleCheck]
+
+- id: double_check
+  fen: "4k3/8/8/8/4N3/8/8/4R1K1 w - - 0 1"
+  line: [Nf6+]
+  expect: {doubleCheck: 1, discoveredCheck: 1}
+
+- id: queen_takes_undefended_rook
+  fen: "4k3/8/8/8/3r4/8/8/3QK3 w - - 0 1"
+  line: [Qxd4]
+  expect: {hangingPiece: 1}
+
+- id: queen_takes_defended_rook
+  fen: "4k3/8/8/4p3/3r4/8/8/3QK3 w - - 0 1"
+  line: [Qxd4, exd4]
+  absent: [hangingPiece]
+
+- id: recapture_is_not_a_hanging_piece
+  fen: "3rk3/8/8/3n4/8/8/8/3RK3 w - - 0 1"
+  line: [Rxd5, Rxd5]
+  absent: [hangingPiece]
+
+- id: back_rank_mate_in_one
+  fen: "6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1"
+  line: [Ra8#]
+  expect: {mate: 1, mateIn1: 1, backRankMate: 1}
+  absent: [smotheredMate]
+
+- id: back_rank_mate_in_two
+  fen: "2r3k1/5ppp/8/8/8/8/R4PPP/R5K1 w - - 0 1"
+  line: [Ra8, Rxa8, Rxa8#]
+  expect: {mate: 3, mateIn2: 3, backRankMate: 3}
+  absent: [mateIn1, hangingPiece]
+
+- id: smothered_mate
+  fen: "6rk/6pp/8/6N1/8/8/8/6K1 w - - 0 1"
+  line: [Nf7#]
+  expect: {mate: 1, mateIn1: 1, smotheredMate: 1}
+  absent: [backRankMate]
+
+
+- id: mate_in_six_is_tagged_mate_in_five
+  # Lichess's mateIn5 means "mate in 5 or more": this is mate in 6.
+  fen: "7k/8/5K2/8/8/8/8/R7 w - - 0 1"
+  line: [Ra2, Kg8, Ra3, Kh8, Ra4, Kg8, Ra5, Kh8, Kg6, Kg8, Ra8#]
+  expect: {mate: 11, mateIn5: 11}
+  absent: [mateIn1, mateIn2, mateIn3, mateIn4, backRankMate]  # boxed in by the king, not its own men
+
+- id: pinned_pawn_cannot_take_the_pusher
+  # Qg4 pins the g7 pawn to the king, so f6 is safe and hits the rook on e7.
+  fen: "r5k1/pp2rppb/2p4p/3pPP2/6Q1/1Bq5/P1P3PP/R3R1K1 w - - 1 21"
+  line: [f6, g5, fxe7]
+  expect: {pin: 1}
+
+# Real puzzles from the Lichess puzzle database (CC0), where Lichess's tag and the detector agree.
+# Regression cases: re-tuning a detector must not lose them.
+
+- id: lichess_0017R_fork
+  # https://lichess.org/training/0017R (CC0), tagged: advantage fork long middlegame
+  fen: "r2qk2r/pp2ppbp/1n1p2p1/3P4/2n5/2NBBP1P/PP3P2/R2QK2R w KQkq - 0 13"
+  line: [Bxc4, Nxc4, Qa4+, Qd7, Qxc4]
+  expect: {fork: 3}
+
+- id: lichess_001wr_fork
+  # https://lichess.org/training/001wr (CC0), tagged: advantage fork master masterVsMaster middlegame short
+  fen: "r4rk1/p3ppbp/Pp1q1np1/3PpbB1/2B5/2N2P2/1PPQ2PP/3RR1K1 b - - 0 18"
+  line: [Qc5+, Kh1, Qxc4]
+  expect: {fork: 1}
+
+- id: lichess_003jb_fork
+  # https://lichess.org/training/003jb (CC0), tagged: crushing fork master middlegame short
+  fen: "r3kb1r/p4ppp/b3p3/2pq4/3Q4/4BN2/PPP2PPP/R3K2R w KQkq - 0 12"
+  line: [Qa4+, Bb5, Qxb5+]
+  expect: {fork: 1}
+
+- id: lichess_0050w_fork
+  # https://lichess.org/training/0050w (CC0), tagged: crushing endgame fork long
+  fen: "5rk1/1p2p2p/p2p4/2pPb2R/2P1P3/1P1BKPrR/8/8 w - - 5 31"
+  line: [Rxg3+, Bxg3, Rg5+, Kf7, Rxg3]
+  expect: {fork: 3}
+
+- id: lichess_0018S_pin
+  # https://lichess.org/training/0018S (CC0), tagged: advantage endgame pin short
+  fen: "2kr3r/p4p2/1p2p2p/1N1p2p1/3Q4/1P1P4/2q2PPP/5RK1 w - - 0 21"
+  line: [Qa1, a5, Rc1]
+  expect: {pin: 3}
+
+- id: lichess_001kG_pin
+  # https://lichess.org/training/001kG (CC0), tagged: advantage opening pin short
+  fen: "rnbq3r/1p3kpp/p4n2/2b5/2pNP3/2N5/PPP3PP/R1BQ1RK1 w - - 2 12"
+  line: [Qh5+, Kg8, Qxc5]
+  expect: {pin: 1}
+
+- id: lichess_003S3_pin
+  # https://lichess.org/training/003S3 (CC0), tagged: advantage middlegame pin short
+  fen: "1r3k1r/pNqnppb1/6pn/2p3Np/7P/2P2Q2/PP3PP1/R1B1K2R w KQ - 3 16"
+  line: [Ne6+, Kg8, Nxc7]
+  expect: {pin: 1}
+
+- id: lichess_006pe_pin
+  # https://lichess.org/training/006pe (CC0), tagged: master mate mateIn2 middlegame pin short
+  fen: "r4r2/2q1Nb2/5Qpk/2n4p/pp5P/8/1PP2PP1/2KR3R w - - 0 29"
+  line: [Nf5+, Kh7, Qg7#]
+  expect: {pin: 1}
+
+- id: lichess_000qP_skewer
+  # https://lichess.org/training/000qP (CC0), tagged: crushing endgame exposedKing long skewer
+  fen: "8/7R/8/5p2/4bk1P/8/2r5/5KR1 b - - 8 51"
+  line: [Kf3, Ke1, Rc1+, Kd2, Rxg1]
+  expect: {skewer: 3}
+
+- id: lichess_001xl_skewer
+  # https://lichess.org/training/001xl (CC0), tagged: advantage endgame master masterVsMaster short skewer superGM
+  fen: "8/4R3/p4kpp/3B4/5q2/8/5P1P/6K1 w - - 6 41"
+  line: [Rf7+, Ke5, Rxf4]
+  expect: {skewer: 1}
+
+- id: lichess_003eP_skewer
+  # https://lichess.org/training/003eP (CC0), tagged: crushing exposedKing long middlegame skewer
+  fen: "6k1/r1b1q3/2p3p1/2Pp4/1P2p1n1/2B1P3/NQ6/2K4R w - - 2 37"
+  line: [Rh8+, Kf7, Rh7+, Ke8, Rxe7+]
+  expect: {skewer: 3}
+
+- id: lichess_004mT_skewer
+  # https://lichess.org/training/004mT (CC0), tagged: advantage endgame short skewer
+  fen: "5Q2/8/1bk1p1p1/5p2/3p4/5qPK/7P/8 w - - 2 52"
+  line: [Qa8+, Kd6, Qxf3]
+  expect: {skewer: 1}
+
+- id: lichess_001XA_discoveredAttack
+  # https://lichess.org/training/001XA (CC0), tagged: crushing discoveredAttack long master middlegame sacrifice
+  fen: "2r2rk1/pbq1bppp/8/8/2p1N3/P1Bn2P1/2Q2PBP/1R3RK1 w - - 4 24"
+  line: [Rxb7, Qxb7, Nf6+, Bxf6, Bxb7]
+  expect: {discoveredAttack: 3}
+
+- id: lichess_002KJ_discoveredAttack
+  # https://lichess.org/training/002KJ (CC0), tagged: crushing discoveredAttack middlegame short
+  fen: "r3k2r/ppq1bppp/4pn2/2Ppn3/1P4bP/2P2N2/P3BPP1/RNBQ1RK1 w kq - 3 11"
+  line: [Nxe5, Qxe5, Bxg4]
+  expect: {discoveredAttack: 1}
+
+- id: lichess_006fF_discoveredAttack
+  # https://lichess.org/training/006fF (CC0), tagged: advantage discoveredAttack exposedKing long middlegame
+  fen: "r1b4r/pp1k2p1/2nb2qp/1B1p2B1/3p3Q/8/PPP2PPP/3RR1K1 w - - 0 18"
+  line: [Qg4+, Kc7, Bd8+, Rxd8, Qxg6]
+  expect: {discoveredAttack: 3}
+
+- id: lichess_009zS_discoveredAttack
+  # https://lichess.org/training/009zS (CC0), tagged: advantage discoveredAttack discoveredCheck exposedKing long middlegame
+  fen: "r3r1k1/1p3p1p/p1p3p1/8/6bP/Q3b1P1/PP2B3/R3K2R b KQ - 0 20"
+  line: [Bxe2, Kxe2, Bc5+, Kf3, Bxa3]
+  expect: {discoveredAttack: 3}
+
+- id: lichess_009zS_discoveredCheck
+  # https://lichess.org/training/009zS (CC0), tagged: advantage discoveredAttack discoveredCheck exposedKing long middlegame
+  fen: "r3r1k1/1p3p1p/p1p3p1/8/6bP/Q3b1P1/PP2B3/R3K2R b KQ - 0 20"
+  line: [Bxe2, Kxe2, Bc5+, Kf3, Bxa3]
+  expect: {discoveredCheck: 3}
+
+- id: lichess_00AdI_discoveredCheck
+  # https://lichess.org/training/00AdI (CC0), tagged: crushing discoveredAttack discoveredCheck endgame long master
+  fen: "3r4/4kp1p/1PQ1p1p1/p3b3/1p2P2P/1P5K/6P1/8 b - - 2 36"
+  line: [Rd3+, g3, Rxg3+, Kh2, Rc3+]
+  expect: {discoveredCheck: 5}
+
+- id: lichess_00Bul_discoveredCheck
+  # https://lichess.org/training/00Bul (CC0), tagged: advantage discoveredAttack discoveredCheck opening short
+  fen: "rnbqk2r/pp3ppp/5n2/4N3/2p5/2P5/P1PPQPPP/R1B1K2R w KQkq - 0 9"
+  line: [Nc6+, Be6, Nxd8]
+  expect: {discoveredCheck: 1}
+
+- id: lichess_00LRq_doubleCheck
+  # https://lichess.org/training/00LRq (CC0), tagged: advancedPawn discoveredCheck doubleCheck mate mateIn4 middlegame promotion queensideAttack sacrifice veryLong
+  fen: "1k6/1p1q2r1/P2p3p/1NpPpn1Q/5b2/2P5/1P2B1P1/R6K w - - 4 29"
+  line: [a7+, Ka8, Nc7+, Qxc7, Qe8+, Qb8, axb8=Q#]
+  expect: {doubleCheck: 7}
+
+- id: lichess_00TJN_doubleCheck
+  # https://lichess.org/training/00TJN (CC0), tagged: attraction doubleCheck kingsideAttack mate mateIn2 middlegame sacrifice short
+  fen: "r3r1k1/pp3pB1/2q3pp/3R4/8/P4Q2/BP3PPP/1b4K1 w - - 0 24"
+  line: [Qxf7+, Kxf7, Rd7#]
+  expect: {doubleCheck: 3}
+
+- id: lichess_00vuv_doubleCheck
+  # https://lichess.org/training/00vuv (CC0), tagged: discoveredCheck doubleCheck long mate mateIn3 middlegame sacrifice
+  fen: "r3r3/2q1b1pk/p3P1Np/5Qp1/8/8/PPpp1P2/2R1R1K1 w - - 0 31"
+  line: [Nf8+, Kg8, Qh7+, Kxf8, Qh8#]
+  expect: {doubleCheck: 1}
+
+- id: lichess_00008_hangingPiece
+  # https://lichess.org/training/00008 (CC0), tagged: crushing hangingPiece long middlegame
+  fen: "r6k/pp2r2p/4Rp1Q/3p4/8/1N1P2b1/PqP3PP/7K w - - 0 25"
+  line: [Rxe7, Qb1+, Nc1, Qxc1+, Qxc1]
+  expect: {hangingPiece: 1}
+
+- id: lichess_000lC_hangingPiece
+  # https://lichess.org/training/000lC (CC0), tagged: advantage hangingPiece middlegame short
+  fen: "3r3r/pQNk1ppp/1qnR1n2/1B6/8/8/PPP3PP/5R1K b - - 0 19"
+  line: [Kxd6, Qxb6, axb6]
+  expect: {hangingPiece: 1}
+
+- id: lichess_001aK_hangingPiece
+  # https://lichess.org/training/001aK (CC0), tagged: crushing endgame hangingPiece long quietMove
+  fen: "6k1/5p2/4p3/P1B5/2P4P/4Pnp1/Rb2r3/5K2 w - - 0 34"
+  line: [Kxe2, g2, e4, Nd4+, Kf2]
+  expect: {hangingPiece: 1}
+
+- id: lichess_0042j_backRankMate
+  # https://lichess.org/training/0042j (CC0), tagged: backRankMate mate mateIn2 middlegame short
+  fen: "3r2k1/4nppp/pq3b2/1p2p3/2r2P2/2P1NR2/PP1Q2BP/3R2K1 w - - 0 25"
+  line: [Qxd8+, Qxd8, Rxd8#]
+  expect: {backRankMate: 3}
+
+- id: lichess_005N7_backRankMate
+  # https://lichess.org/training/005N7 (CC0), tagged: backRankMate endgame hangingPiece mate mateIn2 short
+  fen: "r6k/2q3pp/8/2p5/R1np4/7P/2PB1PP1/6K1 w - - 0 33"
+  line: [Rxa8+, Qb8, Rxb8#]
+  expect: {backRankMate: 3}
+
+- id: lichess_008GK_backRankMate
+  # https://lichess.org/training/008GK (CC0), tagged: backRankMate endgame mate mateIn2 short
+  fen: "1k6/ppp3p1/8/1P5p/8/P3n2P/2P1r1P1/B2rNRK1 w - - 5 32"
+  line: [Rf8+, Rd8, Rxd8#]
+  expect: {backRankMate: 3}
+
+- id: lichess_00pER_smotheredMate
+  # https://lichess.org/training/00pER (CC0), tagged: kingsideAttack mate mateIn2 middlegame sacrifice short smotheredMate
+  fen: "r2q1r1k/4N1bp/p2p2p1/2p3N1/Pp4P1/1Q5P/1P1n1P2/5RK1 w - - 1 22"
+  line: [Qg8+, Rxg8, Nf7#]
+  expect: {smotheredMate: 3}
+
+- id: lichess_00wPZ_smotheredMate
+  # https://lichess.org/training/00wPZ (CC0), tagged: kingsideAttack mate mateIn2 opening sacrifice short smotheredMate
+  fen: "r1b2rk1/ppp2ppp/8/1B1p4/3bn3/5N2/PPP2qPP/RNBQR2K b - - 1 12"
+  line: [Qg1+, Nxg1, Nf2#]
+  expect: {smotheredMate: 3}
+
+- id: lichess_001cr_mateIn1
+  # https://lichess.org/training/001cr (CC0), tagged: bishopEndgame endgame mate mateIn1 oneMove
+  fen: "8/3B2pp/p5k1/6P1/1ppp1K2/8/1P6/8 w - - 0 39"
+  line: [Be8#]
+  expect: {mateIn1: 1}
+
+- id: lichess_0042j_mateIn2
+  # https://lichess.org/training/0042j (CC0), tagged: backRankMate mate mateIn2 middlegame short
+  fen: "3r2k1/4nppp/pq3b2/1p2p3/2r2P2/2P1NR2/PP1Q2BP/3R2K1 w - - 0 25"
+  line: [Qxd8+, Qxd8, Rxd8#]
+  expect: {mateIn2: 3}
+
+- id: lichess_001wR_mateIn3
+  # https://lichess.org/training/001wR (CC0), tagged: endgame long mate mateIn3
+  fen: "6nr/p4p1p/k1p5/1p6/1QN5/2P1P3/4KPqP/8 w - - 0 27"
+  line: [Qa5+, Kb7, Nd6+, Kb8, Qd8#]
+  expect: {mateIn3: 5}
+
+- id: lichess_00iWt_mateIn4
+  # https://lichess.org/training/00iWt (CC0), tagged: deflection endgame mate mateIn4 veryLong
+  fen: "8/pk5p/1pp1Q3/8/3R2P1/P1P1K2n/2q2r2/8 w - - 0 36"
+  line: [Rd7+, Ka6, Qc4+, b5, Qxc6+, Ka5, Rxa7#]
+  expect: {mateIn4: 7}
+
+- id: lichess_02iyq_mateIn5
+  # https://lichess.org/training/02iyq (CC0), tagged: endgame mate mateIn5 sacrifice veryLong
+  fen: "4r1k1/pp3p1p/q1p2np1/4P1Q1/8/1P1P3P/P3R1P1/7K w - - 0 29"
+  line: [exf6, Rxe2, Qh6, Re1+, Kh2, Rh1+, Kxh1, c5, Qg7#]
+  expect: {mateIn5: 9}
+
+- id: lichess_0ADTm_pinned_defender_mate
+  # https://lichess.org/training/0ADTm (CC0): Nf6 would take on h7, but Be5 pins it.
+  fen: "r2q1r1k/pp1nb2p/2b1pnB1/3pB2Q/8/2P1P1N1/PP3PPP/R4RK1 w - - 3 18"
+  line: [Qxh7#]
+  expect: {pin: 1, mateIn1: 1}
+
+- id: lichess_076PM_pinned_defender_mate
+  # https://lichess.org/training/076PM (CC0): g7 would take on f6, but Qf7 pins it.
+  fen: "r4bkr/4n1p1/p1q1P2p/2pN1Q2/8/8/PPP3PP/R1B4K w - - 1 21"
+  line: [Qf7+, Kh7, Nf6#]
+  expect: {pin: 3, mateIn2: 3}
+
+# Sacrifices: material actually given up (taken by the reply and not won straight back).
+# Real puzzles from the Lichess bank (CC0); the FEN is after the setup move.
+
+- id: lichess_Ct9eT_queen_takes_the_checker_and_is_taken
+  # https://lichess.org/training/Ct9eT: a move out of check can still give material up.
+  fen: "2bqkb1r/2N2ppp/1p2pn2/2Pp4/1n1P1B2/8/4PPPP/Q3KBNR b Kk - 0 11"
+  line: [Qxc7, Bxc7, Nc2+, Kd1, Nxa1]
+  expect: {sacrifice: 1}
+
+- id: lichess_KQY2h_queen_for_a_rook_then_mate
+  # https://lichess.org/training/KQY2h: Rxg8+ looks like winning it back, but Kxg8 follows.
+  fen: "r5rk/p1p2p1p/b6B/5pQ1/1p6/1Pq5/P4P1P/1K1R2R1 w - - 8 30"
+  line: [Qxg8+, Rxg8, Rxg8+, Kxg8, Rd8#]
+  expect: {sacrifice: 1, mateIn3: 5}
+
+- id: lichess_JhmKs_knight_for_a_pawn
+  # https://lichess.org/training/JhmKs
+  fen: "3qrr1k/7p/6p1/p3N1Q1/3Pp1P1/7P/P4P2/1R4K1 w - - 2 29"
+  line: [Nxg6+, hxg6, Qh6+, Kg8, Qxg6+]
+  expect: {sacrifice: 1}
+
+- id: lichess_FCVaz_pawn_back_is_not_the_knight_back
+  # https://lichess.org/training/FCVaz: gxf2+ wins a pawn, which Rxf2 retakes.
+  fen: "r1b1r1k1/ppp3pp/3q4/3P4/3P1pn1/1B4PP/PPP2P2/RN1Q1RK1 b - - 0 13"
+  line: [fxg3, hxg4, gxf2+, Rxf2, Qg3+, Rg2, Re1+, Qxe1, Qxe1+]
+  expect: {sacrifice: 1}
+
+- id: lichess_b6rLZ_mates_instead_of_retaking
+  # https://lichess.org/training/b6rLZ: axb6 was possible, but Black plays for mate.
+  fen: "8/pp4k1/2p3p1/3nq3/2KB4/P6r/1PP5/R2QR3 b - - 3 38"
+  line: [Nb6+, Bxb6, Qb5+, Kd4, Qd5#]
+  expect: {sacrifice: 1, mateIn3: 5}
+
+- id: lichess_4XtHe_queen_for_mate
+  # https://lichess.org/training/4XtHe: Lichess doesn't tag it, but the queen is given up.
+  fen: "3r4/k1p2pp1/pp6/2p1NPP1/2Q5/7P/PPP3q1/2K2R2 b - - 0 30"
+  line: [Qd2+, Kb1, Qd1+, Rxd1, Rxd1#]
+  expect: {sacrifice: 3, mateIn3: 5}
+
+- id: lichess_RYBHO_queen_trade_with_an_intermezzo
+  # https://lichess.org/training/RYBHO: Nxd6 exposes the queen on e2, after taking a queen.
+  fen: "r3r1k1/p2n1pp1/1p1q1n1p/2pb4/4N3/3B4/PP2QPPP/R1BR2K1 w - - 2 18"
+  line: [Nxd6, Rxe2, Bxe2]
+  absent: [sacrifice]
+
+- id: lichess_eAVqx_rook_won_straight_back
+  # https://lichess.org/training/eAVqx
+  fen: "1R6/6pp/p7/1bp2p2/k4P2/1N4P1/P3K2P/2r5 w - - 8 41"
+  line: [Rxb5, axb5, Nxc1]
+  absent: [sacrifice]
+
+- id: lichess_hq8Wu_leaving_a_rook_while_escaping_check
+  # https://lichess.org/training/hq8Wu: Ke7 answers a check; White doesn't take anyway.
+  fen: "r5k1/pp1b1rp1/1q2pnQB/3p3N/1n1P4/8/PPB2PPP/R3R1K1 b - - 4 19"
+  line: [Nxh5, Qh7+, Kf8, Qh8+, Ke7, Bg5+, Nf6]
+  absent: [sacrifice]
+
+- id: lichess_UMVJe_pinned_pawn_cannot_retake
+  # https://lichess.org/training/UMVJe: after Rxe6, fxe6 is illegal (Bh5 pins the pawn).
+  fen: "r3k2r/ppp1bppp/2p1b1q1/8/8/5B2/PPPPQPPP/R1B1R1K1 w kq - 6 12"
+  line: [Bh5, Qf6, Qxe6, Qxe6, Rxe6]
+  absent: [sacrifice]
+
+- id: lichess_u7JUz_promotion_wins_it_back
+  # https://lichess.org/training/u7JUz
+  fen: "8/8/2pkp1p1/5p1p/P1rP1P1P/R1pKP3/6P1/8 b - - 3 46"
+  line: [c2, Kxc4, c1=Q+]
+  absent: [sacrifice]
+
+- id: lichess_ahfAV_queen_on_defended_queen_is_no_skewer
+  # https://lichess.org/training/ahfAV (CC0), tagged: advantage discoveredAttack kingsideAttack middlegame short
+  # Nh6+ uncovers Qg4 onto Qe6 with Nd7 behind, but f7 guards e6: Qxe6 is only a trade.
+  fen: "r4rk1/3n1p1p/3Nq1p1/3nPN2/p2P2Q1/1p6/1P4PP/1B3RK1 w - - 1 28"
+  line: [Nh6+, Kg7, Rxf7+]
+  absent: [skewer]

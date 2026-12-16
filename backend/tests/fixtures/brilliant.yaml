@@ -1,0 +1,103 @@
+# Moves judged by real Stockfish, for tests/tools/engine/test_brilliance_engine.py.
+#   classification: evaluate_move's label is one of these
+#   sacrifice: the points evaluate_move reports given up (null: no sacrifice)
+#   payoff: deep_analysis's payoff kind (brilliant cases only)
+#   line: deep_analysis's line starts with these moves
+# Lichess puzzles are CC0; the FEN is after the puzzle's setup move unless the case says so.
+
+# Brilliant: sound sacrifices the player wasn't winning without.
+
+- id: lichess_Z0qLM_queen_sacrifice_mates
+  # https://lichess.org/training/Z0qLM
+  fen: "4r1rk/2p2p1p/2qp1PpQ/6B1/p7/1P1R4/PK5P/8 w - - 0 37"
+  move: Qxh7+
+  expect:
+    classification: [brilliant]
+    sacrifice: 8
+    payoff: mate
+    line: [Qxh7+, Kxh7, Rh3#]
+
+- id: lichess_KBGVt_queen_for_a_knight_then_a_fork
+  # https://lichess.org/training/KBGVt
+  fen: "rnb1k2r/1p2nppp/pq6/8/8/2N5/PPP1QPPP/3RKB1R w Kkq - 2 12"
+  move: Qxe7+
+  expect:
+    classification: [brilliant]
+    sacrifice: 6
+    payoff: material_won
+    line: [Qxe7+, Kxe7, Nd5+]
+
+- id: lichess_2brSN_knight_takes_and_lets_the_queen_go
+  # https://lichess.org/training/2brSN
+  fen: "r3r1k1/pp3p1p/3p1bp1/q2P1b2/4n3/2N2N2/PP1QBPPP/R4RK1 w - - 9 17"
+  move: Nxe4
+  expect:
+    classification: [brilliant]
+    sacrifice: 3
+    payoff: material_won
+
+- id: lichess_6WSdr_exchange_sacrifice_then_a_fork
+  # https://lichess.org/training/6WSdr
+  fen: "4rr2/ppp1bpk1/2bq2p1/4R1Np/2BP3Q/P1P5/1P4PP/4R1K1 w - - 5 24"
+  move: Rxe7
+  expect:
+    classification: [brilliant]
+    sacrifice: 2
+
+- id: lichess_aSYD7_rook_for_a_pawn_mates
+  # https://lichess.org/training/aSYD7
+  fen: "4rrk1/5p2/p4Rp1/1p1qp1Qp/7P/8/PP6/K5R1 w - - 0 33"
+  move: Rxg6+
+  expect:
+    classification: [brilliant]
+    payoff: mate
+
+- id: lichess_vPv46_bishop_sacrifice_mates
+  # https://lichess.org/training/vPv46
+  fen: "r4r1k/ppp4P/5ppB/2b5/2P1p3/6QP/PqP1K3/R5R1 w - - 0 27"
+  move: Bg7+
+  expect:
+    classification: [brilliant]
+    sacrifice: 3
+    payoff: mate
+
+- id: lichess_J7l8B_greek_gift
+  # https://lichess.org/training/J7l8B: the textbook Bxh7+ Kxh7 Ng5+ with Qh5 to follow.
+  fen: "r1bq1rk1/pp2nppp/2n1p3/2bpP3/8/2NB1N2/PPP2PPP/R1BQ1RK1 w - - 4 9"
+  move: Bxh7+
+  expect:
+    classification: [brilliant]
+    sacrifice: 2
+    line: [Bxh7+, Kxh7, Ng5+]
+
+# Near misses.
+
+- id: lichess_k9M2E_the_sacrifice_comes_later
+  # https://lichess.org/training/k9M2E: Rh3+ itself gives nothing up; Rh8+ (ply 3) does.
+  fen: "3q4/1r3p1k/p2prPp1/1p2p1Q1/3pP3/P2P1R2/1PP3PP/6K1 w - - 0 25"
+  move: Rh3+
+  expect:
+    classification: [best]
+    sacrifice: null
+
+- id: lichess_KBGVt_setup_move_is_a_mistake
+  # The position before the puzzle's setup move: Qb6 allows Qxe7+.
+  fen: "rnb1k2r/1p2nppp/p7/8/3q4/2N5/PPP1QPPP/3RKB1R b Kkq - 1 11"
+  move: Qb6
+  expect:
+    classification: [mistake, blunder]
+
+- id: greek_gift_when_already_winning
+  # Bxh7+ is best, but castling also keeps White above 90%: not brilliant.
+  fen: "r1bq1rk1/pppn1ppp/4p3/3pP3/1b1P4/2NB1N2/PPP2PPP/R1BQK2R w KQ - 0 8"
+  move: Bxh7+
+  expect:
+    classification: [best]
+    sacrifice: 2
+
+- id: jerome_gambit_is_unsound
+  # 1.e4 e5 2.Nf3 Nc6 3.Bc4 Bc5 4.Bxf7+: a bishop for a pawn and too little for it.
+  fen: "r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4"
+  move: Bxf7+
+  expect:
+    classification: [mistake, blunder]

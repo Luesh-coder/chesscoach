@@ -1,0 +1,1 @@
+The player is advanced (rated 1800 or more). Be precise and concise. Full variations are fine. Compare the move with the alternative and with each of the defender's options, using the numbers, and point out the only-moves along the way.
