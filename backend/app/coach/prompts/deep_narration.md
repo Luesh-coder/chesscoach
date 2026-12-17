@@ -4,7 +4,7 @@ The player clicked "Deep analysis" on a brilliant move. The user message holds t
 
 - `move`: the move, the position it was played from, and `mover_role`, who played it: "user" is the player (say "you"), "coach" is you (say "I"), and "opponent" is the player's opponent in an imported game (say "your opponent").
 - `verdict`, `sacrifice`, `threat` and `defences`: what the move gives up, what it threatens, and the defender's best replies.
-- `line`: the engine's line, one entry per ply, with the mover's win% and material balance after each move, `only_move` marks, and the tactics you may name at each ply.
+- `line`: the engine's line, one entry per ply, with the mover's win% and material balance after each move, `only_move` marks, and the tactics you may name at each ply. Only the mover's moves carry `only_move` marks, so don't call a defender's reply forced or the only move.
 - `conversion` and `payoff`: the win% story and where the material comes back.
 - `steps`: the plies to narrate, chosen for the player's level. Each has `facts`, what happened at that ply in plain text, and `motifs`, the tactics you may name there.
 

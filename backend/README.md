@@ -192,8 +192,11 @@ tool results of its own turn before the player sees it:
   squares, so they aren't flagged);
 - each percentage matches a tool's win% within 1 point;
 - each tactic named is claimable (`CLAIMABLE_THEMES`) and was reported this turn;
-- "only move", "forced" and "best move" claims match the tools' marks for the tagged move
-  nearest them.
+- "only move", "forced" and "best move" claims match the tools' marks for the move they are
+  about: the move tagged in the same clause, else the nearest tagged move in the sentence. In a
+  narration, "it is the only move" with no tag in its clause is about the move that part
+  describes (the analysed move for the headline, that ply's move for a step). "The next best
+  move" names an alternative and isn't a claim.
 
 A failing text gets one repair request listing what failed. What still fails is replaced: in a
 walkthrough by its template, in an answer by a plain "I couldn't back that up" reply. Each

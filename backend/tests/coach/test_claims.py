@@ -3,6 +3,8 @@
 import pytest
 
 from app.coach.claims import Facts, check, strip_tags
+from app.coach.deep import Walkthrough, subjects
+from app.coach.levels import Level
 
 J7 = "r1bq1rk1/pppn1ppp/4p3/3pP3/1b1P4/2NB1N2/PPP2PPP/R2QK2R w KQ - 0 8"  # Bxh7+ is on
 AFTER_BXH7 = "r1bq1rk1/pppn1ppB/4p3/3pP3/1b1P4/2N2N2/PPP2PPP/R2QK2R b KQ - 0 8"
@@ -102,6 +104,73 @@ def test_supported_texts_pass(text, facts):
 )
 def test_unsupported_claims_are_caught(text, expected, facts):
     assert codes(text, facts) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[[move:Bxh7+|pos:1]] keeps 84.3%; the next best move only 52%.",
+        "[[move:Bxh7+|pos:1]] keeps 84.3%, against 52% for the second-best move.",
+    ],
+)
+def test_the_next_best_move_is_an_alternative_not_a_claim(text, facts):
+    assert check(text, facts) == []
+
+
+def test_a_claim_goes_with_the_move_tagged_in_its_own_clause(facts):
+    # The nearest tag in the sentence is Bxh7+, but the claim's clause is about Ng5+.
+    text = (
+        "[[move:Ng5+|pos:3]] brings the knight in with tempo and is the only move, "
+        "while [[move:Bxh7+|pos:1]] came first."
+    )
+    assert check(text, facts) == []
+
+
+NG5 = (3, "Ng5+")  # marked as the only move
+BXH7 = (1, "Bxh7+")  # the best move, but not the only one
+IT_THEN_ALT = "It is the only move: the alternative [[move:Bxh7+|pos:1]] does less."
+
+
+@pytest.mark.parametrize(
+    ("text", "subject", "expected"),
+    [
+        # "It" and "this" stand for the move the text is about.
+        (IT_THEN_ALT, NG5, []),
+        ("This was again the only good move.", NG5, []),
+        ("The engine marks it as the best move.", BXH7, []),
+        ("[[move:Ng5+|pos:3]] comes in, and it is the only move that keeps 84.3%.", NG5, []),
+        # ... and the claim must still be true of it.
+        ("This was the only good move.", BXH7, ["only_move"]),
+        # Without a subject, the nearest tag in the sentence (the alternative) decides.
+        (IT_THEN_ALT, None, ["only_move"]),
+        # These stay strict: a tag in the clause, a negation, the other side, replies, "forced".
+        ("[[move:Bxh7+|pos:1]] is the only move.", NG5, ["only_move"]),
+        ("It isn't the only move.", NG5, ["only_move"]),
+        ("Black's only move is to take.", NG5, ["only_move"]),
+        ("It is the only reply.", NG5, ["only_move"]),
+        ("It is forced.", NG5, ["only_move"]),
+    ],
+)
+def test_a_pronoun_claim_is_about_the_texts_own_move(text, subject, expected, facts):
+    assert sorted(p.code for p in check(text, facts, subject)) == expected
+
+
+def test_each_part_of_a_narration_is_about_its_own_move():
+    walk = Walkthrough(
+        game_ply=1,
+        analysis={"position": {"pos": 1}, "move": "Bxh7+", "line": OUTPUT["line"]},
+        positions=POSITIONS,
+        steps=[],
+        role="user",
+        level=Level(rating=1400, band="intermediate"),
+    )
+    assert subjects(walk) == {
+        "headline": BXH7,
+        "takeaway": BXH7,
+        "step:1": BXH7,
+        "step:2": (2, "Kxh7"),
+        "step:3": NG5,
+    }
 
 
 def test_a_percentage_within_a_point_of_a_tool_number_passes(facts):

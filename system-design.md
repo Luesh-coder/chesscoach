@@ -283,7 +283,7 @@ On 2026-12-14, real requests were built with Stockfish for the 7 brilliant fixtu
 | Tool result: `analyze_position` / `evaluate_move` / `position_features` | 677 / 905 / 1,592 | ~310 / ~410 / ~720 |
 | Tool result: `detect_motifs` / `deep_analysis` | 175 / 4,778 | ~80 / ~2,170 |
 
-The narration figures below are measured: the eval run of 2026-12-16 (section 10) logged the real cost of 34 requests. Backing the estimated input out of a one-request narration's cost leaves about 800 output tokens (JSON plus thinking at `medium` effort).
+The narration figures below are measured: three eval runs on 2026-12-16 (section 10) logged the real cost of 85 requests. Backing the estimated input out of a one-request narration's cost leaves about 650–800 output tokens (JSON plus thinking at `medium` effort).
 
 Ask output isn't measured yet. The Ask estimates assume about 1,800 output tokens over three requests. Narrations came in below their own assumption (1,100), so these may be high too.
 
@@ -291,10 +291,10 @@ Ask output isn't measured yet. The Ask estimates assume about 1,800 output token
 
 | Call | Cost |
 |---|---|
-| Narration, first draft passes (measured, 8 runs) | $0.030 on average ($0.020–0.043) |
-| Narration that needs its repair (measured, 13 runs) | $0.056 on average ($0.044–0.077) |
-| **Narration, as measured** (62% needing repair) | **$0.046** |
-| Narration once the checker's false alarms are fixed (section 10; ~10% needing repair) | ~$0.032 (projected) |
+| Narration, first draft passes (measured, 18 runs) | $0.030 on average ($0.020–0.044) |
+| Narration that needs its repair (measured, 3 runs) | $0.058 on average ($0.053–0.067) |
+| **Narration, as measured** (prompt v3, 14% needing repair) | **$0.034** |
+| Narration in earlier runs: prompt v1 (62% repaired), v2 (29%) | $0.046, $0.039 |
 | Narration served from the cache | $0 |
 | Ask, light: one tool call, 2 requests | ~$0.033 |
 | **Ask, typical:** three tool calls, 3 requests | **~$0.064** |
@@ -308,14 +308,14 @@ Ask output isn't measured yet. The Ask estimates assume about 1,800 output token
 
 | Player | Games | Deep analyses | Questions | Est. cost |
 |---|---|---|---|---|
-| Light | 8 | 8 | 8 | ~$0.90 |
-| Regular | 20 | 20 | 60 | ~$4.75 |
-| Heavy | 60 | 120 | 360 | ~$29 |
-| At the daily limit every day | | | 6,000 turns | $280–900 |
+| Light | 8 | 8 | 8 | ~$0.80 |
+| Regular | 20 | 20 | 60 | ~$4.50 |
+| Heavy | 60 | 120 | 360 | ~$27 |
+| At the daily limit every day | | | 6,000 turns | $210–900 |
 
-- **Questions dominate:** about 80% of a regular player's cost.
+- **Questions dominate:** about 85% of a regular player's cost.
 - **Narration cache:** it pays off for positions many players reach, such as famous games and puzzle starts. In live games most positions are new, so these figures assume it misses.
-- **At scale:** a thousand regular players cost about $4,750 a month.
+- **At scale:** a thousand regular players cost about $4,500 a month.
 
 ### 9.6 Development and evaluation costs
 
@@ -323,27 +323,26 @@ Ask output isn't measured yet. The Ask estimates assume about 1,800 output token
 |---|---|
 | Unit tests, e2e smoke test, `eval_narration.py --fake` | $0 (`FakeLLM`) |
 | `count_tokens` | $0, but it needs a credit balance |
-| Narration eval (`eval_narration.py --yes`): 21 narrations | $0.96, measured on 2026-12-16 |
+| Narration eval (`eval_narration.py --yes`): 21 narrations | $0.96, $0.81 and $0.72 for the three runs of 2026-12-16 |
 | A future Ask correctness suite (~200 positions, v1 §8) | ~$13 per run at typical turns, ~$30 at heavy ones |
 
 **Credits:** the Console organization was funded on 2026-12-16. Calls need a positive balance, `count_tokens` included even though it's free; with none, they fail with "credit balance is too low".
 
 ### 9.7 Risks
 
-- **The daily limit counts turns, not dollars.** 200 turns a day allows $300–900 a month per player.
+- **The daily limit counts turns, not dollars.** 200 turns a day allows $210–900 a month per player.
 - **Ask turns get dearer with every request.** Only the tools and the system prompt are cached; tool results and thinking are re-sent at full price on each later request of the turn.
 - **Unpriced fallback models.** A request answered by a refusal fallback on a model missing from `PRICES` is logged at $0. The usage row still records which model served it.
 - **Ask costs are unmeasured.** Narration costs are measured. Until an Ask eval exists, treat the Ask figures as ±50%.
-- **Checker false alarms cost money.** Each needless repair adds a second request, about $0.026 and 4–5 s. In the first eval most repairs were false alarms (section 10).
+- **Repairs cost money and time.** Each adds a second request, roughly $0.03 and 7 s. With prompt v3, 3 narrations in 21 need one, each for a real rule break (section 10).
 
 ### 9.8 Levers, cheapest to try first
 
-1. **Fix the claim checker's false alarms** (section 10). About $0.046 → $0.032 per narration, and faster, because most repairs go away. It touches `coach/claims.py` and the narration prompt, and should help Ask answers too.
-2. **Automatic caching of the turn's conversation in the Ask loop.** Add the top-level `cache_control` and keep the system marker. A typical turn drops from $0.064 to $0.056 (−12%), a heavy one from $0.15 to $0.10 (−30%), with no change in quality. It is a few lines in `AnthropicLLM.complete`.
-3. **A dollar budget per player per day**, read from `llm_usage.cost_usd`, or a lower `DAILY_LLM_TURNS`. This caps the worst case rather than lowering the typical cost (v1 decision 5).
-4. **Lower effort.** Thinking is most of the output, and output is most of the cost. Try `COACH_EFFORT=low`, ideally per route (a small settings change), and compare check pass rates, repairs and fallbacks before keeping it.
-5. **Another model per route.** `COACH_MODELS` already supports it: Sonnet 5.5 halves every figure, and Haiku 5.5 costs 1/40. Whether either holds quality is a product decision, to make after the narration eval compares check pass rates and the narrations side by side.
-6. **The Batch API (−50%)** for text generated ahead of time, such as curated lesson text (v1 §4.5). It can't serve clicks.
+1. **Automatic caching of the turn's conversation in the Ask loop.** Add the top-level `cache_control` and keep the system marker. A typical turn drops from $0.064 to $0.056 (−12%), a heavy one from $0.15 to $0.10 (−30%), with no change in quality. It is a few lines in `AnthropicLLM.complete`.
+2. **A dollar budget per player per day**, read from `llm_usage.cost_usd`, or a lower `DAILY_LLM_TURNS`. This caps the worst case rather than lowering the typical cost (v1 decision 5).
+3. **Lower effort.** Thinking is most of the output, and output is most of the cost. Try `COACH_EFFORT=low`, ideally per route (a small settings change), and compare check pass rates, repairs and fallbacks before keeping it.
+4. **Another model per route.** `COACH_MODELS` already supports it: Sonnet 5.5 halves every figure, and Haiku 5.5 costs 1/40. Whether either holds quality is a product decision, to make after the narration eval compares check pass rates and the narrations side by side.
+5. **The Batch API (−50%)** for text generated ahead of time, such as curated lesson text (v1 §4.5). It can't serve clicks.
 
 These would change little or nothing: the tool definitions and system prompts are already cached after the first request; and fast mode only buys speed, at twice the price.
 
@@ -371,30 +370,54 @@ The coach's rating misses the 2 s target (p50) because every rating search uses 
 - **Motif precision** (`scripts/eval_motifs.py`, against Lichess tags on the full bank):
   - discovered check 0.89; smothered mate 0.99; double check and the mates 0.99–1.0; sacrifice 0.90, at recall 0.99;
   - below the 0.85 bar: fork 0.77, pin 0.76, discovered attack 0.57, hanging piece 0.37. These are lower bounds, because Lichess tags only a puzzle's main idea.
-- **Narration quality** (`scripts/eval_narration.py --yes`: 7 brilliant moves × 3 levels on Opus 5.5 at `medium` effort, 2026-12-16):
+- **Narration quality** (`scripts/eval_narration.py --yes`: 7 brilliant moves × 3 levels on Opus 5.5 at `medium` effort, three runs on 2026-12-16):
 
-  | Measure | Result |
-  |---|---|
-  | First draft passed | 8 of 21 |
-  | Passed after its repair | 12 of 21 |
-  | Partial (one field kept its template) | 1 of 21 |
-  | Fell back to templates entirely | 0 of 21 |
-  | Latency | p50 12.7 s, p95 20.5 s (about 10.5 s with one request, 15 s with two) |
-  | Cost | $0.96 in total, $0.046 per narration |
+  | Measure | Run 1 (prompt v1) | Run 2 (checker fixes, prompt v2) | Run 3 (prompt v3) |
+  |---|---|---|---|
+  | First draft passed | 8 of 21 | 15 of 21 | **18 of 21** |
+  | Passed after its repair | 12 of 21 | 6 of 21 | 3 of 21 |
+  | Partial (one field kept its template) | 1 of 21 | 0 of 21 | 0 of 21 |
+  | Fell back to templates entirely | 0 of 21 | 0 of 21 | 0 of 21 |
+  | Latency, p50 / p95 | 12.7 s / 20.5 s | 11.3 s / 24.5 s | 11.7 s / 16.7 s |
+  | Median latency, one request / two | 10.4 s / 15.1 s | 8.9 s / 18.4 s | 9.7 s / 16.7 s |
+  | Cost | $0.96; $0.046 per narration | $0.81; $0.039 per narration | $0.72; **$0.034 per narration** |
 
-  First drafts failed 19 checks: 16 `only_move`, 2 `best_move` and 1 `illegal_move`. Most were false alarms from the checker, not errors by Claude:
+  **Run 1** failed 19 checks in first drafts: 16 `only_move`, 2 `best_move` and 1 `illegal_move`. Only 2 of its 13 repairs were for real problems:
 
-  - **The claim lands on the wrong move.** Claude writes "It is the only move: the strongest alternative, Nd5, drops you to 42.2%". The claim is about the brilliant move, which the tools do mark as an only move (`Qxe7+`, `Qxh7+` and `Nd5+` all have `only_move: true`). But the checker attaches a claim to the nearest tagged move in the sentence, which here is the alternative. Where the sentence tags no move at all, it fails the claim outright.
-  - **"Next best move" counts as a "best move" claim.** Both `best_move` failures, and the field dropped in the one `partial`, were the phrase "the next best move", which refers to the second-best move.
-  - **Real problems:** one move tagged with the wrong position (`Qxh5#` in position 2), and one claim the tools can't back ("taking the queen is forced", about the defender's reply, which the tools don't mark).
+  - one move tagged with the wrong position;
+  - one claim the tools can't back: "taking the queen is forced", about the defender's reply, which the tools don't mark.
 
-  Only 2 of the 13 repairs were needed for real problems. Fixing the false alarms would cut the repair rate from 62% to about 10%, and with it the cost per narration (about $0.032) and the latency. Possible fixes:
+  The rest were the checker's false alarms:
 
-  - treat "next/second best" as not a best-move claim;
-  - in narrations, attach an untagged claim in a step to that step's move, and one in the headline to the brilliant move;
-  - tell Claude in the prompt to tag the move it calls only or best, in the same sentence.
+  - **The claim landed on the wrong move.** Claude wrote "It is the only move: the strongest alternative, Nd5, drops you to 42.2%", which is true of the brilliant move: the tools mark it as an only move. The checker took the claim to be about the nearest tagged move, the alternative.
+  - **"The next best move" was read as a "best move" claim.**
 
-  The narrations are written side by side to `backend/data/eval_narration.json`.
+  **The fixes between runs 1 and 2:**
+
+  - `coach/claims.py` matches a claim first to a move tagged in its own clause.
+  - In a narration, "it/this is the only/best move" with no tag in its clause is about that part's move: the analysed move for the headline and takeaway, that ply's move for a step. Negations, "forced", "only reply" and the other side's moves stay strict.
+  - "Next/second best move" is no longer a claim.
+  - The persona asks Claude to tag the move it calls only or best in the same clause. The narration prompt says the defender's replies carry no only-move marks. `PROMPT_VERSION` became 2.
+
+  **Run 2** had no false alarms. Its 13 first-draft failures were real rule breaks, and all six narrations with failures passed after their repair:
+
+  - **11 `untagged_move`:** moves in side variations written without a tag, 10 of them at the advanced level, whose prompt allows full variations;
+  - **1 `illegal_move`:** a move tagged with the wrong position;
+  - **1 `unreported_motif`:** "mate" in a takeaway's general advice, for a line without mate.
+
+  In run 2 no beginner narration needed a repair, and 4 of 7 advanced ones did. Those made up the slow tail, so p95 rose even though p50 fell.
+
+  **Between runs 2 and 3:** the advanced level's prompt said "Full variations are fine". It now limits them to moves played from positions with an id: a defence or an alternative usually has an id for its first move only, so what follows is described in words. That is prompt v3, shared by narrations and Ask answers at that level.
+
+  **Run 3** had no untagged moves, against 11 in run 2. Advanced narrations needed 2 repairs instead of 4, and cost $0.041 each instead of $0.050. Its three first-draft failures were real rule breaks, and the repair fixed each:
+
+  - **`illegal_move`:** `Qd6` tagged with the wrong position. It is the same move in the same case as in run 2, so it may be worth a look.
+  - **`unclaimable_motif`:** "discovered attack", which the detectors can't back.
+  - **`only_move`:** a general claim in a takeaway's advice ("that is when the sacrifice is the only move that wins"), with no move to check it against.
+
+  First drafts cost a little more than in run 2 ($0.030 against $0.027). One run of 21 can't separate that from noise.
+
+  Run 3's narrations are in `backend/data/eval_narration.json`, run 2's in `eval_narration_prompt2.json` and run 1's in `eval_narration_prompt1.json`.
 
 ## 11. Tests and evals
 
@@ -432,7 +455,6 @@ The coach's rating misses the 2 s target (p50) because every rating search uses 
 **Next, to finish build step 2:**
 
 - run the client for the first time (`npm install`, `npx playwright install chromium`, then the type check, unit tests and e2e test);
-- fix the claim checker's false alarms on "only move" and "best move" (section 10), then re-run the narration eval (~$1);
 - add an Ask correctness eval (v1 §8.1).
 
 **Build steps 3 to 7:**
@@ -455,6 +477,6 @@ The coach's rating misses the 2 s target (p50) because every rating search uses 
 
 1. **Live rating speed.** The coach's move is rated in 2.7 s, against a 2 s target. A lower node cap for live ratings would close the gap, at some cost in accuracy. A new cap also starts a new cache namespace.
 2. **LLM budget per player:** a dollar budget or a turn limit, the number, and whether there are free and paid tiers (v1 decision 5; section 9.7).
-3. **Model and effort per route**, after the narration eval and an Ask eval: section 9.8, levers 4 and 5.
+3. **Model and effort per route**, after the narration eval and an Ask eval: section 9.8, levers 3 and 4.
 4. **Human-like play:** Maia-2 (MIT) or Maia-3, whose licence reports conflict. This is the open half of v1 decision 2, and it also decides how weak the low settings can play.
 5. **Still open from v1:** decisions 1 (play vs bot and assisted mode), 3 (accounts), 4 (curriculum), 6 (positional content) and 7 (later platforms).

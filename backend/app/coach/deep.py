@@ -278,11 +278,25 @@ def _parse(text: str, walk: Walkthrough) -> dict[str, str] | None:
     return fields
 
 
-def _check(fields: dict[str, str], facts: Facts) -> dict[str, list[Problem]]:
+def subjects(walk: Walkthrough) -> dict[str, tuple[int, str]]:
+    """The move each part of a narration is about, as (pos, SAN): the analysed move for the
+    headline and the takeaway, and the move played at that ply for each step. The checker reads
+    "it is the only move" in a part as said of that part's move."""
+    a = walk.analysis
+    move = (a["position"]["pos"], a["move"])
+    out = {"headline": move, "takeaway": move}
+    for ply in a["line"]:
+        out[f"step:{ply['ply']}"] = (ply["position"]["pos"], ply["move"])
+    return out
+
+
+def _check(
+    fields: dict[str, str], facts: Facts, about: dict[str, tuple[int, str]]
+) -> dict[str, list[Problem]]:
     return {
         name: found
         for name, text in fields.items()
-        if text.strip() and (found := claims.check(text, facts))
+        if text.strip() and (found := claims.check(text, facts, about.get(name)))
     }
 
 
@@ -327,6 +341,7 @@ class Narrator:
 
     async def narrate(self, walk: Walkthrough) -> Narration:
         facts = Facts.from_outputs(walk.positions, [walk.analysis])
+        about = subjects(walk)
         model = self.services.llm.model_for("narration")
         key = narration_key(walk, model)
         if self.use_cache and (cached := await self._cached(key, walk, facts)) is not None:
@@ -344,7 +359,7 @@ class Narrator:
         fields = _parse(first.text, walk)
         if fields is None:
             return _template(walk, "bad_output")
-        problems = _check(fields, facts)
+        problems = _check(fields, facts, about)
         status: CheckStatus = "passed"
         all_problems = {name: [p.as_dict() for p in found] for name, found in problems.items()}
 
@@ -356,7 +371,7 @@ class Narrator:
             second = await self._ask(system, messages)
             repaired = _parse(second.text, walk) if not isinstance(second, str) else None
             if repaired is not None:
-                still = _check(repaired, facts)
+                still = _check(repaired, facts, about)
                 # Take each field from the repair when it passes there; a field that failed the
                 # first time and wasn't fixed is dropped, and its template shows instead.
                 for name, text in repaired.items():
@@ -365,7 +380,9 @@ class Narrator:
                 all_problems["after_repair"] = [
                     {"field": name, **p.as_dict()} for name, found in still.items() for p in found
                 ]
-            dropped = [name for name in problems if claims.check(fields[name], facts)]
+            dropped = [
+                name for name in problems if claims.check(fields[name], facts, about.get(name))
+            ]
             for name in dropped:
                 del fields[name]
             status = "partial" if dropped else "repaired"
@@ -424,7 +441,7 @@ class Narrator:
             return None
         fields = {"headline": content["headline"], "takeaway": content["takeaway"]}
         fields |= {f"step:{ply}": text for ply, text in content["steps"].items()}
-        if _check(fields, facts):
+        if _check(fields, facts, subjects(walk)):
             return None
         return Narration(
             headline=content["headline"],

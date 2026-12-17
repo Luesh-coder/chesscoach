@@ -16,10 +16,19 @@ Rules, each reported with a code the repair prompt and the logs use:
 ``unreported_motif`` a trusted tactic named that no tool reported this turn.
 ``only_move``        "only move" or "forced" said of a move the tools didn't mark as the only
                      good move.
-``best_move``        "best move" said of a move the tools didn't give as the best.
+``best_move``        "best move" said of a move the tools didn't give as the best. "The next
+                     best move" and "the second-best move" mean an alternative: not a claim.
 
-A claim is about the tagged move nearest to it in the same sentence; a claim with no tagged
-move beside it can't be checked, so it fails.
+Which move a claim is about:
+
+1. the tagged move nearest to it in the same clause (clauses end at , : ; and dashes);
+2. else, when the text has a ``subject`` (each part of a narration is about one move) and the
+   claim reads "it/this is the only move" or "... the best move", that subject. Not for
+   "forced", "only reply", "Black's only move" or a negated claim ("it isn't the only move"):
+   those stay with rule 3;
+3. else the tagged move nearest to it in the same sentence.
+
+A claim with no move to be about can't be checked, so it fails.
 
 ``Facts.from_outputs`` gathers what the tools established: positions come from the turn's
 ``TurnContext``, everything else from the tool outputs.
@@ -57,7 +66,21 @@ ONLY_MOVE_RE = re.compile(
     r"\bonly (?:good |real |winning )?(?:move|reply)\b|\bis forced\b|\bforced (?:move|reply)\b",
     re.IGNORECASE,
 )
-BEST_MOVE_RE = re.compile(r"\b(?:the )?best move\b", re.IGNORECASE)
+# "The next best move" and "the second-best move" are alternatives, not claims.
+BEST_MOVE_RE = re.compile(
+    r"\b(?:the )?(?<!next )(?<!next-)(?<!second )(?<!second-)(?<!third )best move\b",
+    re.IGNORECASE,
+)
+# Clauses within a sentence: a claim is first matched with a move tagged in its own clause.
+CLAUSE_RE = re.compile(r"[^,:;–—]+")
+# "It is the only move", "this was the best move": a claim whose subject is a pronoun, so it can
+# stand for the move the text is about. Run on the clause up to the end of the claim's phrase;
+# a negation between the pronoun and the phrase rules it out.
+SUBJECT_CLAIM_RE = re.compile(
+    r"\b(?:it|this)\b(?:(?!\bnot\b|n't\b|\bnever\b)[^,:;–—])*?"
+    r"\bthe (?:only (?:good |real |winning )?|best )move$",
+    re.IGNORECASE,
+)
 
 # Words that name a tactic, mapped to Lichess theme keys. Longest phrases first.
 MOTIF_WORDS: tuple[tuple[str, str], ...] = (
@@ -184,8 +207,11 @@ def _collect_percentages(node: Any, out: set[float], in_pct: bool) -> None:
             _collect_percentages(item, out, in_pct)
 
 
-def check(text: str, facts: Facts) -> list[Problem]:
-    """Every problem with ``text``; an empty list means it passed."""
+def check(text: str, facts: Facts, subject: tuple[int, str] | None = None) -> list[Problem]:
+    """Every problem with ``text``; an empty list means it passed.
+
+    ``subject`` is the move the text is about, as (pos, SAN), when it is about one: a pronoun
+    claim with no move tagged in its clause is taken to be about it (see the module doc)."""
     problems: list[Problem] = []
     tags = list(TAG_RE.finditer(text))
     tagged: dict[tuple[int, int], tuple[int, str]] = {}  # span -> (pos, SAN as written)
@@ -249,11 +275,35 @@ def check(text: str, facts: Facts) -> list[Problem]:
             (BEST_MOVE_RE, facts.best_moves, "best_move", "the best move"),
         ):
             for phrase in pattern.finditer(masked, start, end):
-                move = _nearest(phrase.span(), in_sentence)
+                move = _claimed_move(masked, (start, end), phrase.span(), in_sentence, subject)
                 if move is None or move not in known:
                     said = text[start:end].strip()
                     problems.append(Problem(code, f"'{said}': the tools don't give it as {what}"))
     return problems
+
+
+def _claimed_move(
+    masked: str,
+    sentence: tuple[int, int],
+    phrase: tuple[int, int],
+    in_sentence: dict[tuple[int, int], tuple[int, str]],
+    subject: tuple[int, str] | None,
+) -> tuple[int, str] | None:
+    """The move a claim is about (rules 1-3 in the module doc)."""
+    clause = next(
+        (
+            c.span()
+            for c in CLAUSE_RE.finditer(masked, *sentence)
+            if c.start() <= phrase[0] < c.end()
+        ),
+        phrase,
+    )
+    in_clause = {span: v for span, v in in_sentence.items() if clause[0] <= span[0] < clause[1]}
+    if in_clause:
+        return _nearest(phrase, in_clause)
+    if subject is not None and SUBJECT_CLAIM_RE.search(masked[clause[0] : phrase[1]]):
+        return subject
+    return _nearest(phrase, in_sentence)
 
 
 def _nearest(
