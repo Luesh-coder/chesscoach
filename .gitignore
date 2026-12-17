@@ -21,3 +21,8 @@ data/
 .DS_Store
 .idea/
 .vscode/
+
+#md Files
+system-design.md
+system-design-v1.md
+
