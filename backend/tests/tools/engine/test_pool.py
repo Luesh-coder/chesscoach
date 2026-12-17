@@ -46,7 +46,7 @@ def test_config_from_env():
 def test_config_defaults():
     config = EngineConfig.from_env({})
     assert config == EngineConfig()
-    assert 1 <= config.pool_size <= 4
+    assert 1 <= config.pool_size <= 6
 
 
 @pytest.mark.parametrize(

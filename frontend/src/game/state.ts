@@ -8,7 +8,12 @@ export interface GameState {
   moves: MovePlayed[];
   result: string | null;
   termination: string | null;
+  /** Ratings whose move hasn't arrived. Ratings come on the session's event stream, a different
+   * connection from the moves, so a quick one (from the cache) can arrive first. */
+  unmatchedRatings: Rating[];
 }
+
+const MAX_UNMATCHED = 8;
 
 export type GameAction =
   | { type: "load"; session: SessionState }
@@ -24,7 +29,17 @@ export function initialGame(session: SessionState): GameState {
     moves: game.moves,
     result: game.result,
     termination: game.termination,
+    unmatchedRatings: [],
   };
+}
+
+/** The rating is for this move: same ply, same move, same position (not a move it replaced). */
+function ratingFor(move: MovePlayed, rating: Rating): boolean {
+  return (
+    move.ply === rating.ply &&
+    move.uci === rating.uci &&
+    (!rating.fen_before || move.fen_before === rating.fen_before)
+  );
 }
 
 export function gameReducer(state: GameState, action: GameAction): GameState {
@@ -34,17 +49,27 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
     case "move_played": {
       // A move at an earlier ply replaces everything from there on, and the result with it.
       const kept = state.moves.slice(0, action.move.ply - 1);
-      return { ...state, moves: [...kept, action.move], result: null, termination: null };
-    }
-    case "move_rated":
+      const held = state.unmatchedRatings.find((rating) => ratingFor(action.move, rating));
+      const move = held && !action.move.rating ? { ...action.move, rating: held } : action.move;
       return {
         ...state,
-        moves: state.moves.map((move) =>
-          move.ply === action.rating.ply && move.uci === action.rating.uci
-            ? { ...move, rating: action.rating }
-            : move,
-        ),
+        moves: [...kept, move],
+        unmatchedRatings: state.unmatchedRatings.filter((rating) => rating !== held),
+        result: null,
+        termination: null,
       };
+    }
+    case "move_rated": {
+      const { rating } = action;
+      if (!state.moves.some((move) => ratingFor(move, rating))) {
+        // Its move is still on the way, or was replaced (then it is never used).
+        return { ...state, unmatchedRatings: [...state.unmatchedRatings, rating].slice(-MAX_UNMATCHED) };
+      }
+      return {
+        ...state,
+        moves: state.moves.map((move) => (ratingFor(move, rating) ? { ...move, rating } : move)),
+      };
+    }
     case "game_over":
       return { ...state, result: action.over.result, termination: action.over.termination };
   }

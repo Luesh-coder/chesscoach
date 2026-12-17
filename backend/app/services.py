@@ -92,11 +92,16 @@ class EngineBudget:
     Rating a move takes two (evaluate_move searches the best move and the played move at the
     same time); picking the coach's reply takes one. A request waits until its whole share is
     free, so no request holds part of the budget while waiting for the rest.
+
+    Ratings run in the background and can queue up when the player moves fast; the coach's pick
+    is ``urgent``, since the player waits for it. While an urgent request waits, no other request
+    starts: the next free engine goes to it.
     """
 
     def __init__(self, size: int) -> None:
         self.size = max(1, size)
         self._used = 0
+        self._urgent_waiting = 0
         self._condition: asyncio.Condition | None = None
 
     @property
@@ -104,13 +109,25 @@ class EngineBudget:
         return self._used
 
     @contextlib.asynccontextmanager
-    async def take(self, engines: int = 1) -> AsyncIterator[None]:
+    async def take(self, engines: int = 1, *, urgent: bool = False) -> AsyncIterator[None]:
         engines = max(1, min(engines, self.size))
         if self._condition is None:
             self._condition = asyncio.Condition()
         condition = self._condition
+
+        def free() -> bool:
+            fits = self._used + engines <= self.size
+            return fits if urgent else fits and self._urgent_waiting == 0
+
         async with condition:
-            await condition.wait_for(lambda: self._used + engines <= self.size)
+            if urgent:
+                self._urgent_waiting += 1
+            try:
+                await condition.wait_for(free)
+            finally:
+                if urgent:
+                    self._urgent_waiting -= 1
+                    condition.notify_all()  # requests held back for this one can look again
             self._used += engines
         try:
             yield

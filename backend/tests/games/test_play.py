@@ -18,26 +18,36 @@ def by_name(events, name):
     return [e.data for e in events if e.name == name]
 
 
+def published(queue):
+    """What the broker sent a subscriber so far."""
+    events = []
+    while not queue.empty():
+        events.append(queue.get_nowait())
+    return events
+
+
 async def moves_of(services, game_id):
     async with services.sessionmaker() as session:
         return (await load_game(session, game_id)).moves
 
 
-async def test_the_move_and_the_coachs_reply_are_played_and_rated(services, fake_engine):
+async def test_the_move_and_the_coachs_reply_are_played_then_rated(services, fake_engine):
     fake_engine(FlatAnalyser())
     async with services.sessionmaker() as session:
         game_id = await make_game(session)
 
-    events = await collect(play_user_move(services, game_id, "e2e4"))
+    async with services.broker.subscribe(str(game_id)) as queue:
+        events = await collect(play_user_move(services, game_id, "e2e4"))
+        await services.tasks.drain()
+        background = published(queue)
 
-    assert events[0].name == "move_played" and events[0].data["by"] == "user"
+    # The turn is the two moves; their ratings come on the session's event stream.
+    assert [e.name for e in events] == ["move_played", "move_played"]
     played = by_name(events, "move_played")
     assert [(m["ply"], m["by"]) for m in played] == [(1, "user"), (2, "coach")]
-    rated = {r["ply"]: r for r in by_name(events, "move_rated")}
+    rated = {r["ply"]: r for r in by_name(background, "move_rated")}
     assert set(rated) == {1, 2}
     assert all(r["classification"] in ("best", "good") for r in rated.values())
-    names = [(e.name, e.data["ply"]) for e in events]
-    assert names.index(("move_played", 2)) < names.index(("move_rated", 2))
     coach_move = chess.Move.from_uci(played[1]["uci"])
     assert coach_move in chess.Board(played[1]["fen_before"]).legal_moves
 
@@ -46,11 +56,36 @@ async def test_the_move_and_the_coachs_reply_are_played_and_rated(services, fake
     assert all(r.classification and r.evaluation for r in rows)
 
 
+async def test_the_turn_ends_before_the_ratings_and_the_player_can_move_again(
+    services, fake_engine
+):
+    fake_engine(FlatAnalyser(delay=0.2))
+    async with services.sessionmaker() as session:
+        game_id = await make_game(session)
+
+    events = await collect(play_user_move(services, game_id, "e2e4"))
+    assert [e.name for e in events] == ["move_played", "move_played"]
+    assert not services.game_lock(str(game_id)).locked()
+    assert [r.classification for r in await moves_of(services, game_id)] == [None, None]
+
+    # The next move doesn't wait for those ratings.
+    events = await collect(play_user_move(services, game_id, "d2d4"))
+    assert [(m["ply"], m["by"]) for m in by_name(events, "move_played")] == [
+        (3, "user"),
+        (4, "coach"),
+    ]
+
+    await services.tasks.drain()
+    rows = await moves_of(services, game_id)
+    assert len(rows) == 4 and all(r.classification for r in rows)
+
+
 async def test_the_engines_are_shared_not_taken(services, fake_engine):
     analyser = fake_engine(FlatAnalyser(delay=0.01))
     async with services.sessionmaker() as session:
         game_id = await make_game(session)
     await collect(play_user_move(services, game_id, "e2e4"))
+    await services.tasks.drain()
     assert analyser.max_in_flight <= services.engine_budget
 
 
@@ -127,10 +162,11 @@ async def test_a_brilliant_move_gets_its_deep_analysis_ready(services, fake_engi
     async with services.sessionmaker() as session:
         game_id = await make_game(session, start_fen=KBGVT)
 
-    events = await collect(play_user_move(services, game_id, "Qxe7+"))
-    rated = {r["ply"]: r for r in by_name(events, "move_rated")}
-    assert rated[1]["brilliant"] and rated[1]["sacrifice"]["points"] == 6
+    async with services.broker.subscribe(str(game_id)) as queue:
+        events = await collect(play_user_move(services, game_id, "Qxe7+"))
+        await services.tasks.drain()
+        background = published(queue)
     assert by_name(events, "move_played")[1]["san"] == "Kxe7"
-
-    await services.tasks.drain()
+    rated = {r["ply"]: r for r in by_name(background, "move_rated")}
+    assert rated[1]["brilliant"] and rated[1]["sacrifice"]["points"] == 6
     assert any(":deep_analysis:" in key for key in tool_cache._entries)

@@ -4,7 +4,16 @@ import { Chess } from "chess.js";
 // Lichess puzzle J7l8B (CC0): the Greek gift, Bxh7+ Kxh7 Ng5+.
 const GREEK_GIFT = "r1bq1rk1/pp2nppp/2n1p3/2bpP3/8/2NB1N2/PPP2PPP/R1BQ1RK1 w - - 4 9";
 
+// Board.tsx's animationDuration, plus a margin.
+const BOARD_SETTLE_MS = 400;
+
 async function drag(page: Page, from: string, to: string) {
+  // react-chessboard ignores a drop, silently, until drag and drop is attached (a render after the
+  // pieces are drawn). Off the live board (an earlier position, a quiz) it also ignores one while
+  // it animates a new position, which it also does on mount; the live board queues it as a
+  // premove instead. The animation leaves nothing in the DOM to wait for, so wait out its length.
+  await page.locator(`[data-square="${from}"] [draggable="true"]`).waitFor();
+  await page.waitForTimeout(BOARD_SETTLE_MS);
   await page.dragAndDrop(`[data-square="${from}"]`, `[data-square="${to}"]`);
 }
 
@@ -64,4 +73,31 @@ test("play the coach, open a brilliant move's deep analysis, quiz, ask, take bac
   await page.getByRole("button", { name: "Start" }).click();
   await drag(page, "f3", "g5");
   await expect(page.getByTestId("move-1")).toContainText("Ng5", { timeout: 30_000 });
+});
+
+test("the board is free as soon as the coach replies, and an early move isn't lost", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("rating-input").fill("1500");
+  await page.getByTestId("start-button").click(); // White, from the start
+
+  await drag(page, "e2", "e4");
+  const dropped = Date.now();
+  await page.getByTestId("move-2").waitFor({ timeout: 30_000 });
+  // An upper bound: Playwright checks less often the longer it waits (here, the pick's 0.3 s
+  // shows as about 0.8 s). Before ratings moved to the background, the board stayed locked 2-5 s.
+  test.info().annotations.push({ type: "coach_reply_ms", description: String(Date.now() - dropped) });
+
+  // At once, with no wait: the coach's piece is still sliding in. Nf3 is legal whatever Black played.
+  await page.dragAndDrop('[data-square="g1"]', '[data-square="f3"]');
+  await expect(page.getByTestId("move-3")).toContainText("Nf3", { timeout: 30_000 });
+
+  // Straight after the move: the coach is likely still thinking, so this is a premove, played when
+  // its reply lands. Bc4 stays legal: no two Black moves check White or reach c4 or d3.
+  await page.dragAndDrop('[data-square="f1"]', '[data-square="c4"]');
+  await expect(page.getByTestId("move-5")).toContainText("Bc4", { timeout: 30_000 });
+
+  // The ratings come in behind the moves.
+  for (const ply of [1, 2, 3, 4, 5]) {
+    await expect(page.getByTestId(`move-${ply}`).locator(".badge.pending")).toHaveCount(0, { timeout: 30_000 });
+  }
 });

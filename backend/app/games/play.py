@@ -1,18 +1,22 @@
 """The move cycle of a game against the coach.
 
-``play_user_move`` saves the player's move and streams events while the rest happens:
+``play_user_move`` saves the player's move and streams the turn:
 
 1. ``move_played`` for the player's move;
-2. at the same time, the move is rated (``move_rated``) and the coach picks its reply
-   (``move_played``), which is then rated too;
+2. ``move_played`` for the coach's reply;
 3. ``game_over`` when a move ends the game.
 
-Every move goes through the registry's ``evaluate_move``, so ratings are cached and match
-``deep_analysis``'s verdict exactly. When a move is rated brilliant, ``deep_analysis`` runs in
-the background so the walkthrough is ready before the player clicks.
+The stream ends as soon as the coach has moved, so the player can move again at once. Ratings
+take seconds, so both moves are rated in the background (``rate_in_background``): each
+``move_rated`` goes to the session's event stream (``Services.broker``, topic = game id), as
+for an imported game. Every move goes through the registry's ``evaluate_move``, so ratings are
+cached and match ``deep_analysis``'s verdict exactly. When a move is rated brilliant,
+``deep_analysis`` runs in the background too, so the walkthrough is ready before the player
+clicks.
 
-One cycle per game runs at a time (``Services.game_lock``). Playing at an earlier ply replaces
-the moves from there on: that is how takebacks and "play on from here" work.
+One turn per game runs at a time (``Services.game_lock``); ratings run outside it. Playing at
+an earlier ply replaces the moves from there on: that is how takebacks and "play on from here"
+work. A rating that finishes after its move was replaced is dropped.
 """
 
 from __future__ import annotations
@@ -218,31 +222,36 @@ def prepare_deep_analysis(services: Services, fen: str, uci: str) -> None:
     task.add_done_callback(lambda _: services.warmups.pop(key, None))
 
 
-async def with_warmups(services: Services, events: AsyncIterator[Event]) -> AsyncIterator[Event]:
-    """Pass the events on, then prepare the deep analysis of each brilliant move among them.
-    Afterwards, not as each rating comes: a deep analysis takes all but one engine, and the
-    cycle's other rating shouldn't wait for it."""
-    brilliant = []
-    async for event in events:
-        if event.name == "move_rated" and event.data["brilliant"]:
-            brilliant.append((event.data["fen_before"], event.data["uci"]))
-        yield event
-    for fen, uci in brilliant:
-        prepare_deep_analysis(services, fen, uci)
+def rate_in_background(
+    services: Services, game_id: uuid.UUID, ply: int, fen_before: str, uci: str
+) -> None:
+    """Rate a move after the turn, sending ``move_rated`` to the session's event stream, then
+    prepare the deep analysis of a brilliant move."""
+
+    async def run() -> None:
+        event = await rate_move(services, game_id, ply, fen_before, uci)
+        if event is None:
+            return
+        services.broker.publish(str(game_id), event)
+        if event.data["brilliant"]:
+            prepare_deep_analysis(services, fen_before, uci)
+
+    services.tasks.spawn(run(), name=f"rate:{game_id}:{ply}")
 
 
 # The cycle
 
 
 async def _coach_turn(services: Services, game_id: uuid.UUID, emit: Emit) -> None:
-    """If the coach is to move, pick, save and rate its move."""
+    """If the coach is to move, pick and save its move; rate it in the background."""
     async with services.sessionmaker() as session:
         view = await load_game(session, game_id)
         board = view.board()
         if board.is_game_over(claim_draw=True) or view.role(board.turn) != "coach":
             return
         ply = len(view.moves) + 1
-        async with services.engines.take(1):
+        # Urgent: the player waits for this move, and not for ratings queued before it.
+        async with services.engines.take(1, urgent=True):
             pick = await pick_reply(
                 get_engine_pool(), board, view.game.opponent_rating, seed_for(str(game_id), ply)
             )
@@ -256,8 +265,7 @@ async def _coach_turn(services: Services, game_id: uuid.UUID, emit: Emit) -> Non
     emit(Event("move_played", move_out(row)))
     if over:
         emit(game_over_event(game))
-    if (rated := await rate_move(services, game_id, ply, row.fen_before, row.uci)) is not None:
-        emit(rated)
+    rate_in_background(services, game_id, ply, row.fen_before, row.uci)
 
 
 async def play_user_move(
@@ -285,21 +293,22 @@ async def play_user_move(
             over = _record_outcome(view.game, after)
             await session.commit()
             game = view.game
-        yield Event("move_played", move_out(row))
-        if over:
-            yield game_over_event(game)
-
-        async def rate_users_move(emit: Emit) -> None:
-            rated = await rate_move(services, game_id, ply, row.fen_before, row.uci)
-            if rated is not None:
-                emit(rated)
 
         async def coach_replies(emit: Emit) -> None:
             await _coach_turn(services, game_id, emit)
 
-        producers = [rate_users_move] if over else [rate_users_move, coach_replies]
-        async for event in with_warmups(services, merge(*producers)):
-            yield event
+        try:
+            yield Event("move_played", move_out(row))
+            if over:
+                yield game_over_event(game)
+            else:
+                # merge, for one producer: a failure becomes an error event, as elsewhere.
+                async for event in merge(coach_replies):
+                    yield event
+        finally:
+            # After the coach's pick, so the two never compete for an engine; and even if the
+            # client went away, since the move is saved.
+            rate_in_background(services, game_id, ply, row.fen_before, row.uci)
 
 
 async def play_coach_move(
@@ -322,5 +331,5 @@ async def play_coach_move(
         async def coach_moves(emit: Emit) -> None:
             await _coach_turn(services, game_id, emit)
 
-        async for event in with_warmups(services, merge(coach_moves)):
+        async for event in merge(coach_moves):
             yield event

@@ -3,11 +3,13 @@
 ``POST /coach/sessions``                 start one, from the start position, a FEN or a PGN.
 ``GET /coach/sessions/{id}``              its state: the game, every move with its rating, and
                                           the conversation.
-``GET /coach/sessions/{id}/events``       server-sent events for work in the background (rating
-                                          an imported game).
+``GET /coach/sessions/{id}/events``       server-sent events for work in the background: every
+                                          move's rating (``move_rated``), and ``rating_done``
+                                          when an imported game is rated.
 ``POST /coach/sessions/{id}/messages``    a question (``text``) or a board event; the reply
                                           streams as server-sent events (``app.api.events``),
-                                          ending with ``done``.
+                                          ending with ``done``. A move's stream ends once the
+                                          coach has replied; ratings come on ``/events``.
 """
 
 from __future__ import annotations

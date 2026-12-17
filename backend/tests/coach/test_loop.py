@@ -12,6 +12,7 @@ from app.coach import loop
 from app.coach.levels import Level
 from app.coach.llm import FakeLLM, LLMResponse, tool_use_response
 from app.coach.loop import FALLBACK, AskTurn, GameContext, ask_flow
+from app.coach.prompts import PROMPT_VERSION
 from app.coach.quota import MemoryTurnQuota
 from app.models import CoachMessage, CoachSession, LlmUsage
 from tests.games.fakes import FlatAnalyser, make_game
@@ -184,6 +185,10 @@ async def test_the_turn_is_stored(services, fake_engine, game):
         ("text", None),
     ]
     assert rows[0].tool_result["is_error"] is False
-    assert (rows[1].content, rows[1].check_status, rows[1].prompt_version) == (GOOD, "passed", 1)
+    assert (rows[1].content, rows[1].check_status, rows[1].prompt_version) == (
+        GOOD,
+        "passed",
+        PROMPT_VERSION,
+    )
     assert usage == 2
     json.dumps(rows[0].tool_result)  # stored as plain JSON

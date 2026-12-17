@@ -46,7 +46,9 @@ INFO = chess.engine.INFO_BASIC | chess.engine.INFO_SCORE | chess.engine.INFO_PV
 
 
 def _default_pool_size() -> int:
-    return max(1, min(4, (os.cpu_count() or 2) // 2))
+    # Half the cores, up to 6: with one engine kept back (see app.main), the move cycle can then
+    # pick the coach's reply and rate both moves of a turn at once (1 + 2 + 2 engines).
+    return max(1, min(6, (os.cpu_count() or 2) // 2))
 
 
 class EngineUnavailableError(RuntimeError):

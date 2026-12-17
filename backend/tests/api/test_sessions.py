@@ -57,7 +57,7 @@ async def start(client, **body):
     return response.json()
 
 
-async def test_play_a_move_and_get_the_coachs_reply(client, fake_engine):
+async def test_play_a_move_and_get_the_coachs_reply(client, services, fake_engine):
     fake_engine(FlatAnalyser())
     assert (await client.get("/healthz")).json() == {"ok": True}
     state = await start(client)
@@ -65,9 +65,10 @@ async def test_play_a_move_and_get_the_coachs_reply(client, fake_engine):
     assert state["game"]["opponent_rating"] == 1200
 
     events = await post(client, state["id"], {"board_event": {"type": "move", "uci": "e2e4"}})
-    names = [name for name, _ in events]
-    assert names.count("move_played") == 2 and names.count("move_rated") == 2
+    assert [name for name, _ in events] == ["move_played", "move_played"]
 
+    # Both moves are rated in the background.
+    await services.tasks.drain()
     state = (await client.get(f"/coach/sessions/{state['id']}")).json()
     assert [(m["ply"], m["by"]) for m in state["game"]["moves"]] == [(1, "user"), (2, "coach")]
     assert all(m["rating"]["classification"] for m in state["game"]["moves"])
@@ -141,9 +142,10 @@ async def test_deep_analysis_and_a_question(client, services, fake_engine, tool_
     )
     state = await start(client, start_fen=KBGVT, rating=2000)
     session_id = state["id"]
-    events = await post(client, session_id, {"board_event": {"type": "move", "uci": "e2e7"}})
-    rated = [d for name, d in events if name == "move_rated" and d["ply"] == 1]
-    assert rated[0]["brilliant"]
+    await post(client, session_id, {"board_event": {"type": "move", "uci": "e2e7"}})
+    await services.tasks.drain()
+    state = (await client.get(f"/coach/sessions/{session_id}")).json()
+    assert state["game"]["moves"][0]["rating"]["brilliant"]
 
     events = await post(client, session_id, {"board_event": {"type": "deep_analysis", "ply": 1}})
     names = [name for name, _ in events]

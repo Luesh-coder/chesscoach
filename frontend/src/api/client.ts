@@ -69,8 +69,12 @@ export async function* send(
   yield* readEvents(response.body);
 }
 
-/** Server-sent events from a stream, typed; unknown event names are skipped. */
-export async function* readEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<ServerEvent> {
+/** Server-sent events from a stream, typed; unknown event names are skipped.
+ *
+ * `BufferSource` is what `TextDecoderStream` accepts. TypeScript 5.7+ types a plain `Uint8Array`
+ * as `Uint8Array<ArrayBufferLike>`, which doesn't pipe into it, so the parameter takes the
+ * decoder's own input type; `response.body` fits either way. */
+export async function* readEvents(body: ReadableStream<BufferSource>): AsyncGenerator<ServerEvent> {
   const reader = body.pipeThrough(new TextDecoderStream()).getReader();
   const parser = new SseParser();
   for (;;) {

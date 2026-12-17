@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import { ApiError, send, type BoardEvent } from "../api/client";
-import type { Narration, SessionState, ShowOnBoard, Walkthrough } from "../api/events";
+import { ApiError, api, send, type BoardEvent } from "../api/client";
+import type { Narration, Rating, SessionState, ShowOnBoard, Walkthrough } from "../api/events";
 import type { MovePreview } from "../chips";
 import { currentFen, gameReducer, initialGame, sideToMove, toMove, userWinPcts } from "../game/state";
 import { answered, boardAt, startWalk, type WalkView } from "../walkthrough/stepper";
@@ -22,6 +22,19 @@ interface Walk {
   view: WalkView;
 }
 
+/** What a request in flight is: a turn (the player's move and the coach's reply, or the coach's
+ * move alone), or anything else (a question, a deep analysis, a quiz guess). */
+type Running = "turn" | "other";
+
+/** The player's move, shown on the board before the server confirms it. */
+interface Sent {
+  ply: number;
+  uci: string;
+  fen: string;
+}
+
+type Body = { text: string } | { board_event: BoardEvent };
+
 function chatFrom(session: SessionState): ChatEntry[] {
   return session.messages
     .filter((m) => m.kind === "text" && m.content)
@@ -39,14 +52,19 @@ export function GamePage({ session }: { session: SessionState }) {
   const [walk, setWalk] = useState<Walk | null>(null);
   const [quizOn, setQuizOn] = useState(false);
   const [chat, setChat] = useState<ChatEntry[]>(() => chatFrom(session));
-  const [busy, setBusy] = useState(false);
+  const [running, setRunning] = useState<Running | null>(null);
+  const busy = running !== null;
+  const [sent, setSent] = useState<Sent | null>(null);
+  // A move made while the previous turn's request was still closing: sent when it has.
+  const queued = useRef<Body | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const started = useRef(false);
 
   const run = useCallback(
-    async (body: { text: string } | { board_event: BoardEvent }) => {
-      setBusy(true);
+    async (body: Body) => {
+      const turn = "board_event" in body && ["move", "coach_move"].includes(body.board_event.type);
+      setRunning(turn ? "turn" : "other");
       setError(null);
       const boards: ShowOnBoard[] = [];
       try {
@@ -55,11 +73,14 @@ export function GamePage({ session }: { session: SessionState }) {
             case "status":
               setStatus(event.data.text);
               break;
-            case "move_played":
+            case "move_played": {
+              const ply = event.data.ply;
               dispatch({ type: "move_played", move: event.data });
+              setSent((s) => (s && s.ply === ply ? null : s));
               setViewPly(null);
               setPreview(null);
               break;
+            }
             case "move_rated":
               dispatch({ type: "move_rated", rating: event.data });
               break;
@@ -93,12 +114,23 @@ export function GamePage({ session }: { session: SessionState }) {
       } catch (e) {
         setError(e instanceof ApiError ? e.message : "The connection to the coach failed.");
       } finally {
-        setBusy(false);
+        // A move that wasn't played (refused, or the connection failed) leaves the board, unless
+        // it is the queued one, which goes next.
+        const keep = queued.current !== null;
+        setSent((s) => (keep ? s : null));
+        setRunning(null);
         setStatus(null);
       }
     },
     [session.id, quizOn],
   );
+
+  useEffect(() => {
+    if (running !== null || !queued.current) return;
+    const next = queued.current;
+    queued.current = null;
+    void run(next);
+  }, [running, run]);
 
   // A new game where the coach has White: it opens.
   useEffect(() => {
@@ -109,27 +141,39 @@ export function GamePage({ session }: { session: SessionState }) {
     }
   }, [session, run]);
 
-  // An imported game is rated in the background: follow along.
+  // Moves are rated in the background, after the turn (and an imported game's, after loading):
+  // the ratings come on the session's event stream.
   useEffect(() => {
-    if (!session.game.moves.some((m) => !m.rating)) return;
     const source = new EventSource(`/api/coach/sessions/${session.id}/events`);
-    source.addEventListener("move_rated", (e) => dispatch({ type: "move_rated", rating: JSON.parse((e as MessageEvent).data) }));
-    source.addEventListener("rating_done", () => source.close());
+    const rated = (rating: Rating) => dispatch({ type: "move_rated", rating });
+    source.addEventListener("move_rated", (e) => rated(JSON.parse((e as MessageEvent).data)));
+    // On connecting, and reconnecting after a drop: catch up on ratings sent while not listening.
+    source.addEventListener("open", () => {
+      api.session(session.id).then(
+        (state) => state.game.moves.forEach((move) => move.rating && rated(move.rating)),
+        () => {}, // the stream's own ratings still come
+      );
+    });
     return () => source.close();
-  }, [session]);
+  }, [session.id]);
 
   const plies = game.moves.length;
   const shownPly = viewPly ?? plies;
   const liveTurn = toMove(game);
 
-  function playMove(uci: string): boolean {
-    if (busy) return false;
-    const fen = currentFen(game, shownPly);
+  function playMove(uci: string, fenAfter: string): boolean {
+    const live = shownPly === plies;
+    // While the coach's turn is closing, the player may move on the live board (it is queued).
+    if (running === "other" || (running === "turn" && !live)) return false;
+    const fen = live && sent ? sent.fen : currentFen(game, shownPly);
     if (sideToMove(fen) !== game.userColor) return false;
-    if (shownPly < plies && !window.confirm("Play on from here? The later moves will be replaced.")) {
+    if (!live && !window.confirm("Play on from here? The later moves will be replaced.")) {
       return false;
     }
-    void run({ board_event: { type: "move", uci, ply: shownPly + 1 } });
+    const body = { board_event: { type: "move" as const, uci, ply: shownPly + 1 } };
+    setSent({ ply: shownPly + 1, uci, fen: fenAfter });
+    if (running) queued.current = body;
+    else void run(body);
     return true;
   }
 
@@ -146,23 +190,40 @@ export function GamePage({ session }: { session: SessionState }) {
   }
 
   // What the board shows: a chip or coach board first, then the walkthrough, then the game.
-  let board: { fen: string; arrows: Arrow[]; highlights: string[]; lastMove: { from: string; to: string } | null; onMove?: (uci: string) => boolean };
+  // The mode keys the board: react-chessboard keeps its own idea of who moved last, and any
+  // queued premove, which a jump to another position must reset.
+  let board: {
+    mode: "preview" | "walk" | "history" | "live" | "over";
+    fen: string;
+    arrows: Arrow[];
+    highlights: string[];
+    lastMove: { from: string; to: string } | null;
+    onMove?: (uci: string, fenAfter: string) => boolean;
+  };
+  const squares = (uci: string) => ({ from: uci.slice(0, 2), to: uci.slice(2, 4) });
   if (preview) {
-    board = { ...preview, lastMove: null };
+    board = { mode: "preview", ...preview, lastMove: null };
   } else if (walk) {
     const at = boardAt(walk.data, walk.view);
-    board = { fen: at.fen, arrows: [], highlights: [], lastMove: at.lastMove, onMove: walk.view.awaiting !== null ? quizGuess : undefined };
-  } else {
+    board = { mode: "walk", fen: at.fen, arrows: [], highlights: [], lastMove: at.lastMove, onMove: walk.view.awaiting !== null ? quizGuess : undefined };
+  } else if (shownPly < plies) {
+    // An earlier position: playing from it replaces the moves after it.
     const fen = currentFen(game, shownPly);
     const last = shownPly > 0 ? game.moves[shownPly - 1] : undefined;
-    // Your move, live or from an earlier position (which replaces the moves after it).
-    const canMove = !busy && sideToMove(fen) === game.userColor && (shownPly < plies || !game.result);
+    const canMove = !busy && sideToMove(fen) === game.userColor;
+    board = { mode: "history", fen, arrows: [], highlights: [], lastMove: last ? squares(last.uci) : null, onMove: canMove ? playMove : undefined };
+  } else {
+    // The live position, with the player's move ahead of the server's answer. The player's
+    // pieces move during the coach's turn too: as premoves.
+    const last = plies > 0 ? game.moves[plies - 1] : undefined;
+    const lastUci = sent?.uci ?? last?.uci;
     board = {
-      fen,
+      mode: game.result ? "over" : "live",
+      fen: sent?.fen ?? currentFen(game),
       arrows: [],
       highlights: [],
-      lastMove: last ? { from: last.uci.slice(0, 2), to: last.uci.slice(2, 4) } : null,
-      onMove: canMove ? playMove : undefined,
+      lastMove: lastUci ? squares(lastUci) : null,
+      onMove: !game.result && running !== "other" ? playMove : undefined,
     };
   }
 
@@ -170,12 +231,14 @@ export function GamePage({ session }: { session: SessionState }) {
     <main className="game">
       <div className="board-column">
         <Board
+          key={board.mode}
           fen={board.fen}
           orientation={game.userColor}
           arrows={board.arrows}
           highlights={board.highlights}
           lastMove={board.lastMove}
           onMove={board.onMove}
+          premoves={board.mode === "live" && board.onMove !== undefined}
         />
         <div className="board-status" data-testid="board-status">
           {preview ? (

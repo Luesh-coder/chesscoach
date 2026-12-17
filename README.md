@@ -222,7 +222,7 @@ All settings come from environment variables. Each one is optional and has a def
 | `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Allowed browser origins |
 | `AUTH_MODE` | `dev` | Only `dev` for now: every request is one local user |
 | `STOCKFISH_PATH` | `stockfish` | Stockfish binary name or path |
-| `STOCKFISH_POOL_SIZE` | `min(4, cpu_count // 2)` | Number of Stockfish processes |
+| `STOCKFISH_POOL_SIZE` | `min(6, cpu_count // 2)` | Number of Stockfish processes |
 | `STOCKFISH_HASH_MB` | `64` | Hash size per process |
 | `STOCKFISH_MAX_NODES` | `1500000` | Node cap per search (about 3 s on one Apple Silicon core) |
 | `TEST_DATABASE_URL` | `.../chesscoach_test` | Separate database for the tests |
@@ -278,7 +278,7 @@ uv run python scripts/eval_narration.py --fake
 |---|---|
 | `POST /coach/sessions` | Start a game: `{user_color, opponent_rating?, rating?, pgn? or start_fen?}` |
 | `GET /coach/sessions/{id}` | The game, every move with its rating, and the conversation |
-| `GET /coach/sessions/{id}/events` | Server-sent events while an imported game is rated |
+| `GET /coach/sessions/{id}/events` | Server-sent events for background work: move ratings (`move_rated`), for played and imported games |
 | `POST /coach/sessions/{id}/messages` | Send `{board_event}` or `{text}`. The reply streams as server-sent events and ends with `done` |
 | `GET /me`, `PATCH /me/profile` | The current user and their rating |
 | `GET /healthz` | Liveness check |

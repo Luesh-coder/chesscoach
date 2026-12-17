@@ -12,12 +12,14 @@ const e4: MovePlayed = {
 const e5: MovePlayed = {
   ply: 2, san: "e5", uci: "e7e5", by: "coach", fen_before: AFTER_E4, fen_after: AFTER_E5, rating: null,
 };
-const rating = (ply: number, uci: string, after: number): Rating => ({
-  ply, uci, fen_before: START, classification: "best", mover_win_pct_before: 50, mover_win_pct_after: after,
+const rating = (ply: number, uci: string, after: number, fen_before = START): Rating => ({
+  ply, uci, fen_before, classification: "best", mover_win_pct_before: 50, mover_win_pct_after: after,
   brilliant: false, best_move: null, sacrifice: null,
 });
 
-const empty: GameState = { startFen: START, userColor: "white", moves: [], result: null, termination: null };
+const empty: GameState = {
+  startFen: START, userColor: "white", moves: [], result: null, termination: null, unmatchedRatings: [],
+};
 
 describe("gameReducer", () => {
   it("adds moves, rates them and tracks whose move it is", () => {
@@ -25,7 +27,7 @@ describe("gameReducer", () => {
     expect(toMove(state)).toBe("coach");
     state = gameReducer(state, { type: "move_played", move: e5 });
     state = gameReducer(state, { type: "move_rated", rating: rating(1, "e2e4", 55) });
-    state = gameReducer(state, { type: "move_rated", rating: rating(2, "e7e5", 48) });
+    state = gameReducer(state, { type: "move_rated", rating: rating(2, "e7e5", 48, AFTER_E4) });
     expect(currentFen(state)).toBe(AFTER_E5);
     expect(toMove(state)).toBe("user");
     expect(userWinPcts(state)).toEqual([55, 52]);
@@ -35,6 +37,23 @@ describe("gameReducer", () => {
     let state = gameReducer(empty, { type: "move_played", move: e4 });
     state = gameReducer(state, { type: "move_rated", rating: rating(1, "d2d4", 55) });
     expect(state.moves[0]!.rating).toBeNull();
+  });
+
+  it("keeps a rating that comes before its move, and applies it when the move arrives", () => {
+    let state = gameReducer(empty, { type: "move_rated", rating: rating(1, "e2e4", 55) });
+    expect(state.moves).toEqual([]);
+    state = gameReducer(state, { type: "move_played", move: e4 });
+    expect(state.moves[0]!.rating?.mover_win_pct_after).toBe(55);
+    expect(state.unmatchedRatings).toEqual([]);
+  });
+
+  it("never applies a rating of the same move from another position", () => {
+    // Ply 2 e7e5, but after 1. d4: not the e5 that is played after 1. e4.
+    const AFTER_D4 = "rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq - 0 1";
+    let state = gameReducer(empty, { type: "move_played", move: e4 });
+    state = gameReducer(state, { type: "move_rated", rating: rating(2, "e7e5", 48, AFTER_D4) });
+    state = gameReducer(state, { type: "move_played", move: e5 });
+    expect(state.moves[1]!.rating).toBeNull();
   });
 
   it("replaces moves from an earlier ply and clears the result", () => {
