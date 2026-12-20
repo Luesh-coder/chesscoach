@@ -197,3 +197,45 @@ def test_mate_reported_by_the_engine_is_claimable():
 
 def test_old_answers_lose_their_stale_position_ids():
     assert strip_tags("[[move:Bxh7+|pos:1]] then [[move:Kxh7|pos:2]].") == "Bxh7+ then Kxh7."
+
+
+START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+AFTER_A3 = "rnbqkbnr/pppppppp/8/8/8/P7/1PPPPPPP/RNBQKBNR b KQkq - 0 1"
+
+
+def test_engine_lines_are_collected_from_every_tool_that_gives_one(facts):
+    analysed = {"position": {"pos": 1}, "lines": [{"move": "e4", "pv": ["e4", "e5", "Nf3"]}]}
+    evaluated = {
+        "position": {"pos": 1},
+        "position_after": {"pos": 2},
+        "move": "a3",
+        "best_line": ["e4", "e5"],
+        "alternative": {"move": "d4", "line": ["d4", "d5"]},
+        "refutation": ["e5"],
+    }
+    start = Facts.from_outputs({1: START, 2: AFTER_A3}, [analysed, evaluated])
+    assert start.lines == {
+        (1, ("e4", "e5", "Nf3")),
+        (1, ("e4", "e5")),
+        (1, ("d4", "d5")),
+        (1, ("a3", "e5")),
+        (2, ("e5",)),
+    }
+    # deep_analysis: the line from each of its plies.
+    assert facts.lines == {
+        (1, ("Bxh7+", "Kxh7", "Ng5+")),
+        (2, ("Kxh7", "Ng5+")),
+        (3, ("Ng5+",)),
+    }
+
+
+def test_a_line_must_follow_the_start_of_an_engine_line_from_its_position(facts):
+    assert facts.supports_line(1, ["Bxh7+", "Kxh7", "Ng5+"])
+    assert facts.supports_line(1, ["Bxh7", "Kxh7"])  # check marks may be left off
+    assert facts.supports_line(2, ["Kxh7"])
+    assert not facts.supports_line(1, ["Ng5"])  # legal, but not the engine's line
+    assert not facts.supports_line(1, ["Bxh7+", "Kxh7", "Ng5+", "Kg8"])  # past its end
+    assert not facts.supports_line(2, ["Bxh7+"])  # another position
+    assert not facts.supports_line(9, ["Bxh7+"])  # no such position
+    assert not facts.supports_line(1, ["Qxh7"])  # illegal
+    assert not facts.supports_line(1, [])

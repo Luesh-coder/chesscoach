@@ -19,6 +19,10 @@ Rules, each reported with a code the repair prompt and the logs use:
 ``best_move``        "best move" said of a move the tools didn't give as the best. "The next
                      best move" and "the second-best move" mean an alternative: not a claim.
 
+Lines are checked separately (``Facts.supports_line``): a line of moves the coach shows the
+player must follow an engine line a tool returned this turn from the same position.
+``unsupported_line`` is reported by the answer's caller, which knows where the line came from.
+
 Which move a claim is about:
 
 1. the tagged move nearest to it in the same clause (clauses end at , : ; and dashes);
@@ -120,6 +124,7 @@ class Facts:
     themes: set[str] = field(default_factory=set)  # tactics a tool reported
     only_moves: set[tuple[int, str]] = field(default_factory=set)  # (pos, SAN)
     best_moves: set[tuple[int, str]] = field(default_factory=set)  # (pos, SAN)
+    lines: set[tuple[int, tuple[str, ...]]] = field(default_factory=set)  # (pos, SAN line)
 
     @classmethod
     def from_outputs(cls, positions: Mapping[int, str], outputs: Iterable[Any]) -> Facts:
@@ -157,7 +162,55 @@ class Facts:
             for item in node:
                 self._collect_themes(item)
 
+    def supports_line(self, pos: int, moves: Iterable[str]) -> bool:
+        """Whether ``moves``, played from position ``pos``, follow the start of an engine line
+        a tool returned from there. SAN is compared as python-chess writes it, so "Nxe5" and
+        "Nxe5+" are the same move."""
+        line = canonical_line(self.positions.get(pos), moves)
+        if not line:
+            return False
+        return any(
+            known_pos == pos and known[: len(line)] == line for known_pos, known in self.lines
+        )
+
+    def _add_line(self, pos: int | None, moves: Any) -> None:
+        if pos is None or not isinstance(moves, list) or not moves:
+            return
+        line = canonical_line(self.positions.get(pos), moves)
+        if line:
+            self.lines.add((pos, line))
+
+    def _collect_lines(self, output: dict[str, Any]) -> None:
+        position = _pos(output.get("position"))
+        after = _pos(output.get("position_after"))
+        # analyze_position: each line's moves, starting with its first move.
+        for line in output.get("lines") or []:
+            if isinstance(line, dict):
+                self._add_line(position, line.get("pv"))
+        # evaluate_move: the best line, the strongest other move's line, and the move played
+        # followed by its refutation.
+        self._add_line(position, output.get("best_line"))
+        verdict = output.get("verdict") if isinstance(output.get("verdict"), dict) else output
+        for holder in (output, verdict):
+            alternative = holder.get("alternative")
+            if isinstance(alternative, dict):
+                self._add_line(position, alternative.get("line"))
+        refutation = output.get("refutation")
+        if isinstance(refutation, list) and isinstance(output.get("move"), str):
+            self._add_line(position, [output["move"], *refutation])
+            self._add_line(after, refutation)
+        # deep_analysis: the defender's options after the move, and the line from each ply.
+        for defence in output.get("defences") or []:
+            if isinstance(defence, dict):
+                self._add_line(after, defence.get("line"))
+        plies = [p for p in output.get("line") or [] if isinstance(p, dict)]
+        moves = [p.get("move") for p in plies]
+        if all(isinstance(m, str) for m in moves):
+            for k, ply in enumerate(plies):
+                self._add_line(_pos(ply.get("position")), moves[k:])
+
     def _collect_moves(self, output: dict[str, Any]) -> None:
+        self._collect_lines(output)
         # evaluate_move and deep_analysis: the judged move at ``position``.
         position = _pos(output.get("position"))
         verdict = output.get("verdict") if isinstance(output.get("verdict"), dict) else output
@@ -185,6 +238,24 @@ class Facts:
                 self.only_moves.add((pos, ply["move"]))
             if ply.get("is_best"):
                 self.best_moves.add((pos, ply["move"]))
+
+
+def canonical_line(fen: str | None, moves: Iterable[Any]) -> tuple[str, ...]:
+    """``moves`` played from ``fen``, in python-chess's SAN; empty if any isn't legal there."""
+    if fen is None:
+        return ()
+    board = chess.Board(fen)
+    out = []
+    for san in moves:
+        if not isinstance(san, str):
+            return ()
+        try:
+            move = board.parse_san(san)
+        except ValueError:
+            return ()
+        out.append(board.san(move))
+        board.push(move)
+    return tuple(out)
 
 
 def _pos(ref: Any) -> int | None:

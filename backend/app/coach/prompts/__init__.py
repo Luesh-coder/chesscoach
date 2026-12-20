@@ -9,7 +9,7 @@ from pathlib import Path
 
 from app.coach.levels import Band
 
-PROMPT_VERSION = 3
+PROMPT_VERSION = 4
 _DIR = Path(__file__).parent
 
 

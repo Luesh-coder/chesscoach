@@ -35,7 +35,7 @@ Stockfish does the chess and Claude does the talking. The language model never p
   - a few key steps chosen for your level.
 
   Claude writes the narration. At the critical "only moves" in the line, an optional quiz asks what you would play.
-- **Ask the coach.** Type a question about the game. The coach answers with the engine and board tools, and can show positions on your board with arrows and highlights.
+- **Ask the coach.** Type a question about the game. The coach answers with the engine and board tools, as a short card: the answer in one line, up to three points (click one to see it on the board with arrows), a next step and a lesson. When a point is about what happens next, **Walk me through it** steps through the engine's line on the board, one move at a time, with a note for each move.
 - **Explanations that fit your level.** Explanations for beginners (under 1000), intermediate players (1000–1799) and advanced players (1800+) differ in depth and in the number of steps.
 - **Human-like sparring.** The coach doesn't just play Stockfish's top move. It samples from Stockfish's five best moves, weighted by your chosen strength, and seeds the sample so games replay exactly.
 - **Imported games.** A pasted PGN is rated move by move in the background, without holding up live play.
@@ -83,9 +83,10 @@ Claude writes moves as tags like `[[move:Nxe5|pos:3]]`, which the client turns i
 - no piece move appears without a tag;
 - every percentage is within 1 point of a win% a tool returned this turn;
 - every tactic named is one the detectors can back, and was actually reported;
-- "only move", "forced" and "best move" claims match the engine's marks for that move.
+- "only move", "forced" and "best move" claims match the engine's marks for that move;
+- every line the coach walks the player through follows an engine line a tool returned from that position.
 
-A text that fails gets one repair request. If it still fails, the player sees the template text (for walkthroughs) or a plain "I couldn't back that up" (for answers), never the unchecked text.
+A text that fails gets one repair request. If it still fails, the player sees the template text (for walkthroughs), or the answer without the parts that failed; if its one-line answer fails, a plain "I couldn't back that up". Never the unchecked text.
 
 ## Tech stack
 
@@ -284,7 +285,7 @@ uv run python scripts/eval_narration.py --fake
 | `GET /healthz` | Liveness check |
 
 **Board events:** `move`, `coach_move`, `deep_analysis` and `quiz_guess`.
-**Streamed events:** `status`, `move_played`, `move_rated`, `game_over`, `rating_done`, `walkthrough`, `narration`, `text`, `ui_event`, `quiz_result`, `error` and `done`.
+**Streamed events:** `status`, `move_played`, `move_rated`, `game_over`, `rating_done`, `walkthrough`, `narration`, `text`, `quiz_result`, `error` and `done`.
 
 `backend/app/api/events.py` defines the event shapes and `frontend/src/api/events.ts` mirrors them. Change both together.
 

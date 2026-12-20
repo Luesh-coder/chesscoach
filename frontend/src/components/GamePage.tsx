@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { ApiError, api, send, type BoardEvent } from "../api/client";
-import type { Narration, Rating, SessionState, ShowOnBoard, Walkthrough } from "../api/events";
+import type { Answer, AnswerLine, Narration, Rating, SessionState, Walkthrough } from "../api/events";
 import type { MovePreview } from "../chips";
 import { currentFen, gameReducer, initialGame, sideToMove, toMove, userWinPcts } from "../game/state";
+import { lineBoard } from "../walkthrough/line";
 import { answered, boardAt, startWalk, type WalkView } from "../walkthrough/stepper";
-import { AskBox, type ChatEntry } from "./AskBox";
+import { AskBox, type ChatEntry, type PointRef } from "./AskBox";
 import { Board, type Arrow } from "./Board";
+import { LineWalkPanel } from "./LineWalkPanel";
 import { MoveList } from "./MoveList";
 import { WalkthroughPanel } from "./WalkthroughPanel";
 import { WinGraph } from "./WinGraph";
@@ -14,6 +16,15 @@ interface Preview {
   fen: string;
   arrows: Arrow[];
   highlights: string[];
+  point?: PointRef; // the answer's point this board belongs to
+}
+
+/** "Walk me through it": an engine line from one of the coach's answers, stepped through. */
+interface LineWalk {
+  line: AnswerLine;
+  title: string;
+  positions: Record<string, string>;
+  index: number;
 }
 
 interface Walk {
@@ -42,6 +53,7 @@ function chatFrom(session: SessionState): ChatEntry[] {
       role: m.role,
       text: m.content!,
       positions: (m.data?.positions as Record<string, string> | undefined) ?? {},
+      answer: (m.data?.answer as Answer | null | undefined) ?? null,
     }));
 }
 
@@ -50,6 +62,7 @@ export function GamePage({ session }: { session: SessionState }) {
   const [viewPly, setViewPly] = useState<number | null>(null); // null: the live position
   const [preview, setPreview] = useState<Preview | null>(null);
   const [walk, setWalk] = useState<Walk | null>(null);
+  const [lineWalk, setLineWalk] = useState<LineWalk | null>(null);
   const [quizOn, setQuizOn] = useState(false);
   const [chat, setChat] = useState<ChatEntry[]>(() => chatFrom(session));
   const [running, setRunning] = useState<Running | null>(null);
@@ -66,7 +79,6 @@ export function GamePage({ session }: { session: SessionState }) {
       const turn = "board_event" in body && ["move", "coach_move"].includes(body.board_event.type);
       setRunning(turn ? "turn" : "other");
       setError(null);
-      const boards: ShowOnBoard[] = [];
       try {
         for await (const event of send(session.id, body)) {
           switch (event.event) {
@@ -88,6 +100,7 @@ export function GamePage({ session }: { session: SessionState }) {
               dispatch({ type: "game_over", over: event.data });
               break;
             case "walkthrough":
+              setLineWalk(null);
               setWalk({ data: event.data, narration: null, view: startWalk(quizOn) });
               break;
             case "narration":
@@ -96,16 +109,11 @@ export function GamePage({ session }: { session: SessionState }) {
             case "quiz_result":
               setWalk((w) => (w ? { ...w, view: answered(w.view, event.data) } : w));
               break;
-            case "ui_event":
-              boards.push(event.data);
+            case "text": {
+              const { text, positions, answer } = event.data;
+              setChat((c) => [...c, { role: "assistant", text, positions, answer }]);
               break;
-            case "text":
-              setChat((c) => [...c, { role: "assistant", text: event.data.text, positions: event.data.positions }]);
-              if (boards.length) {
-                const board = boards[boards.length - 1]!;
-                setPreview({ fen: board.fen, arrows: board.arrows, highlights: board.highlights });
-              }
-              break;
+            }
             case "error":
               setError(event.data.message);
               break;
@@ -189,11 +197,26 @@ export function GamePage({ session }: { session: SessionState }) {
     setPreview({ fen: move.fen, arrows: [{ from: move.from, to: move.to }], highlights: [] });
   }
 
-  // What the board shows: a chip or coach board first, then the walkthrough, then the game.
+  function showPoint(ref: PointRef) {
+    const board = chat[ref.entry]?.answer?.points[ref.point]?.board;
+    if (board) setPreview({ ...board, point: ref });
+  }
+
+  function walkPoint(ref: PointRef) {
+    const entry = chat[ref.entry];
+    const point = entry?.answer?.points[ref.point];
+    if (!entry || !point?.line) return;
+    setPreview(null);
+    setWalk(null);
+    setLineWalk({ line: point.line, title: point.text, positions: entry.positions, index: 0 });
+  }
+
+  // What the board shows: a chip or an answer's board first, then a walkthrough (a deep analysis,
+  // or a line from an answer), then the game.
   // The mode keys the board: react-chessboard keeps its own idea of who moved last, and any
   // queued premove, which a jump to another position must reset.
   let board: {
-    mode: "preview" | "walk" | "history" | "live" | "over";
+    mode: "preview" | "walk" | "line" | "history" | "live" | "over";
     fen: string;
     arrows: Arrow[];
     highlights: string[];
@@ -206,6 +229,8 @@ export function GamePage({ session }: { session: SessionState }) {
   } else if (walk) {
     const at = boardAt(walk.data, walk.view);
     board = { mode: "walk", fen: at.fen, arrows: [], highlights: [], lastMove: at.lastMove, onMove: walk.view.awaiting !== null ? quizGuess : undefined };
+  } else if (lineWalk) {
+    board = { mode: "line", highlights: [], ...lineBoard(lineWalk.line, lineWalk.index) };
   } else if (shownPly < plies) {
     // An earlier position: playing from it replaces the moves after it.
     const fen = currentFen(game, shownPly);
@@ -245,6 +270,8 @@ export function GamePage({ session }: { session: SessionState }) {
             <button type="button" onClick={() => setPreview(null)}>
               Back
             </button>
+          ) : lineWalk && !walk ? (
+            "The coach's line: step through it with ← and →"
           ) : game.result ? (
             `Game over: ${game.result} (${game.termination?.replace(/_/g, " ")})`
           ) : viewPly !== null && viewPly < plies ? (
@@ -267,7 +294,24 @@ export function GamePage({ session }: { session: SessionState }) {
       </div>
 
       <div className="side-column">
-        {walk ? (
+        {lineWalk && !walk ? (
+          <LineWalkPanel
+            line={lineWalk.line}
+            title={lineWalk.title}
+            positions={lineWalk.positions}
+            index={lineWalk.index}
+            other={session.game.source === "play" ? "Coach" : "Opponent"}
+            onIndex={(index) => {
+              setPreview(null);
+              setLineWalk({ ...lineWalk, index });
+            }}
+            onChip={showChip}
+            onClose={() => {
+              setLineWalk(null);
+              setPreview(null);
+            }}
+          />
+        ) : walk ? (
           <WalkthroughPanel
             walk={walk.data}
             narration={walk.narration}
@@ -295,6 +339,7 @@ export function GamePage({ session }: { session: SessionState }) {
               }}
               onDeepAnalysis={(ply) => {
                 setPreview(null);
+                setLineWalk(null);
                 void run({ board_event: { type: "deep_analysis", ply } });
               }}
             />
@@ -304,7 +349,10 @@ export function GamePage({ session }: { session: SessionState }) {
         <AskBox
           entries={chat}
           busy={busy}
+          shown={preview?.point ?? null}
           onChip={showChip}
+          onShowBoard={showPoint}
+          onWalk={walkPoint}
           onAsk={(text) => {
             setChat((c) => [...c, { role: "user", text, positions: {} }]);
             void run({ text });

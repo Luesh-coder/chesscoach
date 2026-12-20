@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -193,7 +194,9 @@ class FakeLLM:
 
     ``responder`` maps a request to a reply: an ``LLMResponse``, a structured-output object
     (sent back as JSON text), or plain text. Without one, narration requests get an empty
-    narration (so the walkthrough keeps its template text) and questions a fixed answer.
+    narration (so the walkthrough keeps its template text), and a question gets the engine's
+    view of the current position: the fake coach asks analyze_position, then answers with its
+    first line (see ``_fake_answer``).
     Every request is kept in ``requests`` for tests to inspect.
     """
 
@@ -223,10 +226,51 @@ class FakeLLM:
         return None
 
 
-def _default_reply(request: LLMRequest) -> dict[str, Any] | str:
+NOT_CONNECTED = "The coach's language model isn't connected (COACH_LLM=fake)."
+_CURRENT_FEN = re.compile(r"Current position \(pos 1\): (.+?), (?:white|black) to move")
+
+
+def _default_reply(request: LLMRequest) -> LLMResponse | dict[str, Any] | str:
     if request.route == "narration":
         return {"headline": "", "steps": [], "takeaway": ""}
-    return "The coach's language model isn't connected (COACH_LLM=fake), so I can't answer yet."
+    return _fake_answer(request)
+
+
+def _fake_answer(request: LLMRequest) -> LLMResponse | dict[str, Any]:
+    """Ask analyze_position about pos 1, then answer with its first line: a card with one point,
+    its arrow and the line to step through. Enough to run the answer card without Claude."""
+    plain = {"summary": NOT_CONNECTED, "points": [], "next_step": "", "lesson": ""}
+    last = request.messages[-1] if request.messages else {}
+    content = last.get("content")
+    if isinstance(content, str):
+        fen = _CURRENT_FEN.search(content)
+        if fen is None:
+            return plain
+        args = {"fen": fen.group(1), "multipv": 1}
+        return tool_use_response(("fake-1", "analyze_position", args))
+    try:
+        output = json.loads(content[0]["content"])
+        pos, top = output["position"]["pos"], output["lines"][0]
+    except (KeyError, IndexError, TypeError, ValueError):
+        return plain
+    moves = top["pv"][:4]
+    notes = ["The engine's first choice here.", "The reply it expects."][: len(moves)]
+    return {
+        "summary": f"{NOT_CONNECTED} Here is the engine's view instead.",
+        "points": [
+            {
+                "text": f"The engine's first choice is [[move:{top['move']}|pos:{pos}]].",
+                "board": {
+                    "pos": pos,
+                    "arrows": [{"from": top["uci"][:2], "to": top["uci"][2:4]}],
+                    "highlights": [],
+                },
+                "line": {"pos": pos, "moves": moves, "notes": notes},
+            }
+        ],
+        "next_step": "Step through the engine's line to see how it goes on.",
+        "lesson": "",
+    }
 
 
 def tool_use_response(*calls: tuple[str, str, dict[str, Any]], text: str = "") -> LLMResponse:

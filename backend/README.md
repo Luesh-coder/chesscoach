@@ -199,12 +199,24 @@ tool results of its own turn before the player sees it:
   move" names an alternative and isn't a claim.
 
 A failing text gets one repair request listing what failed. What still fails is replaced: in a
-walkthrough by its template, in an answer by a plain "I couldn't back that up" reply. Each
-answer is stored with its check result in `coach_messages`, and each request in `llm_usage`.
+walkthrough by its template. An answer loses the parts that failed (status `partial`), and if
+its summary fails it is replaced by a plain "I couldn't back that up" reply. Each answer is
+stored with its check result in `coach_messages`, and each request in `llm_usage`.
 
 **Questions** (`app/coach/loop.py`) run a tool loop: Claude may call `analyze_position`,
-`evaluate_move`, `position_features`, `detect_motifs`, `deep_analysis` and `show_on_board`. A
-turn has 6 tool calls, 8 requests and 60 seconds. Calls in one reply run together.
+`evaluate_move`, `position_features`, `detect_motifs` and `deep_analysis`. A turn has 6 tool
+calls, 8 requests and 60 seconds. Calls in one reply run together. The answer is JSON
+(`ANSWER_SCHEMA`, as structured output), which the client lays out as a card:
+
+- `summary`: the answer in one sentence;
+- `points`: up to three, each with an optional `board` (a position of the turn with arrows and
+  highlighted squares) and an optional `line` (moves the player steps through, with a note for
+  each). A line must follow the start of an engine line a tool returned from that position
+  (`Facts.supports_line`);
+- `next_step` and `lesson`, each one sentence or empty.
+
+Each text in it is checked on its own. The stored `content` is a plain-text flattening, which
+later turns replay as history; the laid-out answer is in `data["answer"]`.
 
 To measure narration quality with real Claude (about $1; it stops before calling the API unless
 you pass `--yes`):

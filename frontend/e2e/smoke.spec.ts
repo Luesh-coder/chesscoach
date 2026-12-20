@@ -17,13 +17,23 @@ async function drag(page: Page, from: string, to: string) {
   await page.dragAndDrop(`[data-square="${from}"]`, `[data-square="${to}"]`);
 }
 
+// Open the start form and enter a rating. The form fills in the player's saved rating when /me
+// answers, so wait for that first: typing before it lands can run the two values together.
+async function startForm(page: Page, rating: string) {
+  const me = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/me"));
+  await page.goto("/");
+  await me;
+  const input = page.getByTestId("rating-input");
+  await input.fill(rating);
+  await expect(input).toHaveValue(rating);
+}
+
 async function boardFen(page: Page): Promise<string> {
   return (await page.locator(".board").getAttribute("data-fen"))!;
 }
 
 test("play the coach, open a brilliant move's deep analysis, quiz, ask, take back", async ({ page }) => {
-  await page.goto("/");
-  await page.getByTestId("rating-input").fill("2000");
+  await startForm(page, "2000");
   await page.getByLabel("A position (FEN)").check();
   await page.getByTestId("start-text").fill(GREEK_GIFT);
   await page.getByTestId("start-button").click();
@@ -62,11 +72,34 @@ test("play the coach, open a brilliant move's deep analysis, quiz, ask, take bac
     test.info().annotations.push({ type: "note", description: "no only-move to quiz in this line" });
   }
 
-  // A question gets a (fake) checked answer.
+  // A question gets a (fake) checked answer, laid out as a card: the fake coach gives the
+  // engine's first line, as a point with its board and the line to walk through.
   await page.getByRole("button", { name: "Back to the game" }).click();
   await page.getByTestId("ask-input").fill("Why does Bxh7+ work?");
   await page.getByRole("button", { name: "Ask" }).click();
-  await expect(page.getByTestId("chat").locator("li.assistant")).toHaveCount(1, { timeout: 30_000 });
+  const reply = page.getByTestId("chat").locator("li.assistant");
+  await expect(reply).toHaveCount(1, { timeout: 30_000 });
+  await expect(reply.getByTestId("answer-summary")).toBeVisible();
+  const point = reply.getByTestId("answer-point").first();
+
+  // The point shows its board (clicked beside its text, which holds a chip and a button).
+  await point.click({ position: { x: 6, y: 4 } });
+  await expect(point).toHaveClass(/shown/);
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(point).not.toHaveClass(/shown/);
+
+  // "Walk me through it": the coach's line takes over the board, one move at a time.
+  await point.getByTestId("walk-line").click();
+  await expect(page.getByTestId("line-walk")).toBeVisible();
+  await expect(page.getByTestId("line-position")).toHaveText("Before the line");
+  const before = await boardFen(page);
+  await page.getByTestId("line-next").click();
+  await expect(page.getByTestId("line-position")).toContainText("(move 1 of");
+  await expect(page.getByTestId("line-note")).not.toBeEmpty();
+  expect(await boardFen(page)).not.toBe(before);
+  await page.getByRole("button", { name: "Back to the game" }).click();
+  await expect(page.getByTestId("line-walk")).toBeHidden();
+  await expect(page.getByTestId("move-1")).toBeVisible();
 
   // Take back: from the start, play a different first move.
   page.once("dialog", (dialog) => dialog.accept());
@@ -76,8 +109,7 @@ test("play the coach, open a brilliant move's deep analysis, quiz, ask, take bac
 });
 
 test("the board is free as soon as the coach replies, and an early move isn't lost", async ({ page }) => {
-  await page.goto("/");
-  await page.getByTestId("rating-input").fill("1500");
+  await startForm(page, "1500");
   await page.getByTestId("start-button").click(); // White, from the start
 
   await drag(page, "e2", "e4");

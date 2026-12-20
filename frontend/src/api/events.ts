@@ -147,18 +147,46 @@ export interface QuizResult {
   text: string;
 }
 
-export interface CoachText {
-  text: string;
-  check_status: CheckStatus;
-  positions: Record<string, string>;
-}
+// The coach's answer to a question, laid out as a card. Its texts write moves as tags (see
+// chips.ts), whose positions are the text event's `positions`.
 
-export interface ShowOnBoard {
-  type: "show_on_board";
-  pos: number;
+export interface AnswerBoard {
   fen: string;
   arrows: { from: string; to: string }[];
   highlights: string[];
+}
+
+export interface LineStep {
+  san: string;
+  uci: string;
+  by: "user" | "coach";
+  fen: string; // the position after this step's move
+  note: string; // "" when the coach has nothing to add
+}
+
+export interface AnswerLine {
+  start_fen: string;
+  steps: LineStep[];
+}
+
+export interface AnswerPoint {
+  text: string;
+  board: AnswerBoard | null;
+  line: AnswerLine | null;
+}
+
+export interface Answer {
+  summary: string;
+  points: AnswerPoint[];
+  next_step: string;
+  lesson: string;
+}
+
+export interface CoachText {
+  text: string; // the answer as plain text
+  check_status: CheckStatus;
+  positions: Record<string, string>;
+  answer: Answer | null; // null for the plain fallbacks
 }
 
 export type ServerEvent =
@@ -170,7 +198,6 @@ export type ServerEvent =
   | { event: "walkthrough"; data: Walkthrough }
   | { event: "narration"; data: Narration }
   | { event: "text"; data: CoachText }
-  | { event: "ui_event"; data: ShowOnBoard }
   | { event: "quiz_result"; data: QuizResult }
   | { event: "error"; data: { code: string; message: string } }
   | { event: "done"; data: Record<string, never> };
@@ -184,7 +211,6 @@ export const EVENT_NAMES = new Set<ServerEvent["event"]>([
   "walkthrough",
   "narration",
   "text",
-  "ui_event",
   "quiz_result",
   "error",
   "done",

@@ -162,6 +162,8 @@ async def test_deep_analysis_and_a_question(client, services, fake_engine, tool_
 
     events = await post(client, session_id, {"text": "Why did that work?"})
     assert events[-1][0] == "text"
+    answer = events[-1][1]["answer"]  # the fake coach's card: the engine's first line
+    assert answer["summary"] and answer["points"][0]["line"]["steps"]
 
     state = (await client.get(f"/coach/sessions/{session_id}")).json()
     kinds = [(m["role"], m["kind"]) for m in state["messages"]]
@@ -172,6 +174,7 @@ async def test_deep_analysis_and_a_question(client, services, fake_engine, tool_
         ("user", "text"),
         ("assistant", "text"),
     ]
+    assert state["messages"][-1]["data"]["answer"] == answer
 
 
 async def test_me_and_my_rating(client, fake_engine):

@@ -17,15 +17,20 @@ walkthrough deep_analysis's output (``move``, ``mover``, ``verdict``, ``sacrific
             ``{game_ply, band, mover_role, positions, headline, steps: [{ply, kinds, template,
             motifs}], quiz_plies}``: everything the walkthrough needs except the narration.
 narration   ``{game_ply, headline, steps: [{ply, text}], takeaway, check_status, source}``.
-text        ``{text, check_status, positions}``: the coach's answer to a question.
-ui_event    ``{type: "show_on_board", pos, fen, arrows: [{from, to}], highlights}``.
+text        ``{text, check_status, positions, answer}``: the coach's answer to a question.
+            ``text`` is plain; ``answer`` is the same answer laid out (null for the plain
+            fallbacks): ``{summary, points: [{text, board, line}], next_step, lesson}``, where
+            ``board`` is ``{fen, arrows: [{from, to}], highlights}`` or null and ``line`` is
+            ``{start_fen, steps: [{san, uci, by, fen, note}]}`` or null (``fen`` is the
+            position after the step's move; ``by`` is "user" or "coach").
 quiz_result ``{game_ply, line_ply, correct, guess: {san, uci, mover_win_pct,
             classification}, answer: {san, uci, mover_win_pct}, text}``.
 error       ``{code, message}``.
 done        ``{}``: the response is complete.
 =========== =================================================================================
 
-Coach texts (``headline``, ``steps[].text``, ``template``, ``takeaway``, ``text``) write moves
+Coach texts (``headline``, ``steps[].text``, ``template``, ``takeaway``, ``text`` and the texts
+in ``answer``) write moves
 as ``[[move:SAN|pos:N]]``, N being a key of the event's ``positions`` (for ``text``) or of the
 walkthrough's.
 """

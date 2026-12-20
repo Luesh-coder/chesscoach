@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from app.coach import loop
 from app.coach.levels import Level
 from app.coach.llm import FakeLLM, LLMResponse, tool_use_response
-from app.coach.loop import FALLBACK, AskTurn, GameContext, ask_flow
+from app.coach.loop import ANSWER_SCHEMA, FALLBACK, AskTurn, GameContext, ask_flow
 from app.coach.prompts import PROMPT_VERSION
 from app.coach.quota import MemoryTurnQuota
 from app.models import CoachMessage, CoachSession, LlmUsage
@@ -22,11 +22,50 @@ pytestmark = pytest.mark.db
 START = chess.Board().fen()
 GOOD = "The engine likes [[move:a3|pos:1]] here: it keeps White at 50%."
 BAD = "[[move:Nf3|pos:1]] wins: White is at 90%."
+ANALYSE = tool_use_response(("t1", "analyze_position", {"fen": START, "multipv": 1}))
+
+
+def answer(summary, *points, next_step="", lesson=""):
+    return {"summary": summary, "points": list(points), "next_step": next_step, "lesson": lesson}
+
+
+def point(text, board=None, line=None):
+    return {"text": text, "board": board, "line": line}
 
 
 def replies(*answers):
     stream = itertools.chain(answers, itertools.repeat(answers[-1]))
     return lambda request: next(stream)
+
+
+class LineAnalyser(FlatAnalyser):
+    """As FlatAnalyser, but each line goes on for ``plies`` moves, always the first legal move
+    in UCI order."""
+
+    def __init__(self, plies: int = 4) -> None:
+        super().__init__()
+        self.plies = plies
+
+    async def analyse(self, board, *, depth, multipv=1, root_moves=None):
+        infos = await super().analyse(board, depth=depth, multipv=multipv, root_moves=root_moves)
+        for info in infos:
+            after = board.copy()
+            after.push(info["pv"][0])
+            while len(info["pv"]) < self.plies and not after.is_game_over():
+                move = min(after.legal_moves, key=lambda m: m.uci())
+                info["pv"].append(move)
+                after.push(move)
+        return infos
+
+
+def engine_line(plies: int) -> list[str]:
+    """LineAnalyser's line from the start, in SAN."""
+    board, line = chess.Board(), []
+    for _ in range(plies):
+        move = min(board.legal_moves, key=lambda m: m.uci())
+        line.append(board.san(move))
+        board.push(move)
+    return line
 
 
 @pytest.fixture
@@ -43,7 +82,7 @@ def final(events):
     return next(e.data for e in events if e.name == "text")
 
 
-async def test_tools_run_together_and_the_checked_answer_comes_with_its_board(
+async def test_tools_run_together_and_the_checked_answer_comes_as_a_card(
     services, fake_engine, game
 ):
     fake_engine(FlatAnalyser())
@@ -51,54 +90,173 @@ async def test_tools_run_together_and_the_checked_answer_comes_with_its_board(
         replies(
             tool_use_response(
                 ("t1", "analyze_position", {"fen": START, "multipv": 1}),
-                ("t2", "show_on_board", {"pos": 1, "arrows": [{"from": "a2", "to": "a3"}]}),
-                ("t3", "evaluate_move", {"fen": START, "move": "Ke3"}),
+                ("t2", "evaluate_move", {"fen": START, "move": "Ke3"}),
             ),
-            GOOD,
+            answer(
+                GOOD,
+                point(
+                    "[[move:a3|pos:1]] keeps things quiet.",
+                    board={"pos": 1, "arrows": [{"from": "a2", "to": "a3"}], "highlights": []},
+                ),
+                next_step="Play [[move:a3|pos:1]].",
+            ),
         )
     )
     events = await ask(services, game)
 
-    assert [e.name for e in events][-2:] == ["ui_event", "text"]
-    assert final(events) == {"text": GOOD, "check_status": "passed", "positions": {"1": START}}
-    board = next(e.data for e in events if e.name == "ui_event")
-    assert (board["fen"], board["arrows"]) == (START, [{"from": "a2", "to": "a3"}])
+    assert [e.name for e in events][-1] == "text"
+    assert "ui_event" not in [e.name for e in events]
+    reply = final(events)
+    assert reply["check_status"] == "passed" and reply["positions"] == {"1": START}
+    assert (
+        reply["text"]
+        == f"{GOOD}\n- [[move:a3|pos:1]] keeps things quiet.\nNext step: Play [[move:a3|pos:1]]."
+    )
+    assert reply["answer"] == {
+        "summary": GOOD,
+        "points": [
+            {
+                "text": "[[move:a3|pos:1]] keeps things quiet.",
+                "board": {"fen": START, "arrows": [{"from": "a2", "to": "a3"}], "highlights": []},
+                "line": None,
+            }
+        ],
+        "next_step": "Play [[move:a3|pos:1]].",
+        "lesson": "",
+    }
     statuses = [e.data["text"] for e in events if e.name == "status"]
     assert statuses[0] == "Thinking" and "Analysing the position" in statuses
 
     second = services.llm.requests[1]
     results = second.messages[-1]["content"]
-    assert [r["tool_use_id"] for r in results] == ["t1", "t2", "t3"]
-    assert results[2]["is_error"] and "illegal_move" in results[2]["content"]
+    assert [r["tool_use_id"] for r in results] == ["t1", "t2"]
+    assert results[1]["is_error"] and "illegal_move" in results[1]["content"]
     assert "is_error" not in results[0]
     assert second.messages[-2]["role"] == "assistant"
+    assert second.output_schema == ANSWER_SCHEMA
     tools = [t["name"] for t in second.tools]
-    assert "show_on_board" in tools and "find_puzzles" not in tools
+    assert "analyze_position" in tools
+    assert "show_on_board" not in tools and "find_puzzles" not in tools
     assert "<question>\nWhat should I play?" in services.llm.requests[0].messages[0]["content"]
 
 
 async def test_a_failing_answer_is_repaired_once_then_replaced(services, fake_engine, game):
     fake_engine(FlatAnalyser())
-    tool = tool_use_response(("t1", "analyze_position", {"fen": START, "multipv": 1}))
-    services.llm = FakeLLM(replies(tool, BAD, GOOD))
+    services.llm = FakeLLM(replies(ANALYSE, answer(BAD), answer(GOOD)))
     events = await ask(services, game)
     assert final(events)["check_status"] == "repaired"
     repair = services.llm.requests[2].messages[-1]["content"]
-    assert "90%" in repair
+    assert "- summary:" in repair and "90%" in repair and "whole JSON" in repair
 
-    services.llm = FakeLLM(
-        replies(
-            tool_use_response(("t1", "show_on_board", {"pos": 1, "highlights": ["e4"]})),
-            BAD,
-        )
-    )
+    services.llm = FakeLLM(replies(ANALYSE, answer(BAD)))
     events = await ask(services, game)
     assert final(events) == {
         "text": FALLBACK,
         "check_status": "template",
         "positions": {"1": START},
+        "answer": None,
     }
-    assert not [e for e in events if e.name == "ui_event"]  # the board went with the answer
+
+
+async def test_an_answer_that_isnt_json_is_repaired(services, fake_engine, game):
+    fake_engine(FlatAnalyser())
+    services.llm = FakeLLM(replies(ANALYSE, "Play a3.", answer(GOOD)))
+    events = await ask(services, game)
+    assert final(events)["check_status"] == "repaired"
+    assert "JSON object" in services.llm.requests[2].messages[-1]["content"]
+
+
+async def test_what_still_fails_after_the_repair_is_dropped(services, fake_engine, game):
+    fake_engine(FlatAnalyser())
+    draft = answer(
+        GOOD,
+        point(
+            "[[move:a3|pos:1]] keeps the balance.", board={"pos": 7, "arrows": [], "highlights": []}
+        ),
+        point("[[move:a4|pos:1]] is the only move."),
+        point("Your king is safe."),
+        next_step="Aim for 90% with [[move:a3|pos:1]].",
+        lesson="Keep your king safe.",
+    )
+    services.llm = FakeLLM(replies(ANALYSE, draft))
+    events = await ask(services, game)
+
+    reply = final(events)
+    assert reply["check_status"] == "partial"
+    assert reply["answer"]["points"] == [
+        {"text": "[[move:a3|pos:1]] keeps the balance.", "board": None, "line": None},
+        {"text": "Your king is safe.", "board": None, "line": None},
+    ]
+    assert (reply["answer"]["next_step"], reply["answer"]["lesson"]) == ("", "Keep your king safe.")
+    repair = services.llm.requests[2].messages[-1]["content"]
+    assert "- point 1 board: board: no position 7" in repair
+    assert "- point 2:" in repair and "- next_step:" in repair
+
+
+async def test_an_engine_line_is_checked_then_laid_out_as_steps(services, fake_engine, game):
+    fake_engine(LineAnalyser(plies=4))
+    line = engine_line(4)  # a3 a5 Ra2 Ra6
+    invented = {"pos": 1, "moves": ["e4", "e5"], "notes": ["", ""]}
+    copied = {
+        "pos": 1,
+        "moves": line[:3],
+        "notes": ["Makes room for the rook.", "Mirrors it, at 90%.", "Lifts the rook."],
+    }
+    services.llm = FakeLLM(
+        replies(
+            ANALYSE,
+            answer(GOOD, point("Here is the engine's line.", line=invented)),
+            answer(GOOD, point("Here is the engine's line.", line=copied)),
+        )
+    )
+    events = await ask(services, game)
+
+    repair = services.llm.requests[2].messages[-1]["content"]
+    assert "- point 1 line: line e4 e5 from position 1 doesn't follow an engine line" in repair
+    reply = final(events)
+    assert reply["check_status"] == "partial"  # the second note's 90% is dropped
+    walk = reply["answer"]["points"][0]["line"]
+    assert walk["start_fen"] == START
+    board, expected = chess.Board(), []
+    for san, by, note in zip(
+        line[:3],
+        ["user", "coach", "user"],
+        ["Makes room for the rook.", "", "Lifts the rook."],
+        strict=True,
+    ):
+        move = board.parse_san(san)
+        board.push(move)
+        expected.append({"san": san, "uci": move.uci(), "by": by, "fen": board.fen(), "note": note})
+    assert walk["steps"] == expected
+
+
+async def test_a_line_is_trimmed_and_spelled_as_the_engine_writes_it(services, fake_engine, game):
+    fake_engine(LineAnalyser(plies=8))
+    line = engine_line(8)
+    services.llm = FakeLLM(
+        replies(
+            ANALYSE,
+            answer(
+                GOOD,
+                point("The engine's line.", line={"pos": 1, "moves": [*line, "h3"], "notes": []}),
+            ),
+        )
+    )
+    reply = final(await ask(services, game))
+    steps = reply["answer"]["points"][0]["line"]["steps"]
+    assert reply["check_status"] == "passed"
+    assert [s["san"] for s in steps] == line[: loop.MAX_LINE_MOVES]
+    assert {s["note"] for s in steps} == {""}
+
+
+async def test_the_fake_coach_answers_with_the_engines_line(services, fake_engine, game):
+    fake_engine(LineAnalyser(plies=6))
+    events = await ask(services, game)  # services.llm is the default FakeLLM
+    reply = final(events)
+    assert reply["check_status"] == "passed"
+    (only,) = reply["answer"]["points"]
+    assert only["board"]["arrows"] == [{"from": "a2", "to": "a3"}]
+    assert [s["san"] for s in only["line"]["steps"]] == engine_line(4)
 
 
 async def test_the_turn_is_bounded(services, fake_engine, game, monkeypatch):
@@ -133,22 +291,6 @@ async def test_refusals_and_the_daily_limit(services, game):
     assert services.llm.requests == []
 
 
-async def test_bad_board_calls_go_back_as_errors(services, game):
-    services.llm = FakeLLM(
-        replies(
-            tool_use_response(
-                ("t1", "show_on_board", {"pos": 7}),
-                ("t2", "show_on_board", {"pos": 1, "highlights": ["z9"]}),
-            ),
-            "Look at the centre.",
-        )
-    )
-    events = await ask(services, game)
-    results = services.llm.requests[1].messages[-1]["content"]
-    assert all(r["is_error"] for r in results)
-    assert final(events)["check_status"] == "passed"
-
-
 async def test_the_turn_is_stored(services, fake_engine, game):
     fake_engine(FlatAnalyser())
     async with services.sessionmaker() as session:
@@ -161,9 +303,7 @@ async def test_the_turn_is_stored(services, fake_engine, game):
         await session.commit()
         session_id = coach_session.id
 
-    services.llm = FakeLLM(
-        replies(tool_use_response(("t1", "analyze_position", {"fen": START, "multipv": 1})), GOOD)
-    )
+    services.llm = FakeLLM(replies(ANALYSE, answer(GOOD, point("Try [[move:a3|pos:1]]."))))
     history = [
         {"role": "user", "content": "Is e4 good?"},
         {"role": "assistant", "content": "Yes."},
@@ -186,9 +326,13 @@ async def test_the_turn_is_stored(services, fake_engine, game):
     ]
     assert rows[0].tool_result["is_error"] is False
     assert (rows[1].content, rows[1].check_status, rows[1].prompt_version) == (
-        GOOD,
+        f"{GOOD}\n- Try [[move:a3|pos:1]].",
         "passed",
         PROMPT_VERSION,
     )
+    assert rows[1].data["answer"]["points"] == [
+        {"text": "Try [[move:a3|pos:1]].", "board": None, "line": None}
+    ]
+    assert rows[1].ui_events is None
     assert usage == 2
     json.dumps(rows[0].tool_result)  # stored as plain JSON
