@@ -90,6 +90,9 @@ button { font: inherit; cursor: pointer; }
 .line-note { margin: 0; min-height: 1.5em; }
 .line-walk .steps { list-style: none; padding-left: 0; gap: 0.25rem; }
 .line-walk .by { display: inline-block; min-width: 4.5em; color: var(--muted); font-size: 0.85rem; }
+.chat .about { display: block; font-size: 0.8rem; opacity: 0.7; }
+.asking-about { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; font-size: 0.9rem; }
+.asking-about span { flex: 1; }
 .ask form { display: flex; gap: 0.5rem; }
 .ask input { flex: 1; padding: 0.4rem 0.6rem; }
 .status { color: var(--muted); margin: 0; }

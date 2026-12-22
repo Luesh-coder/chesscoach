@@ -50,10 +50,10 @@ export type BoardEvent =
   | { type: "deep_analysis"; ply: number }
   | { type: "quiz_guess"; ply: number; line_ply: number; uci: string };
 
-/** Post a question or board event; yields the reply's events until ``done``. */
+/** Post a question (`ply`: the earlier move it is about, 0 for the start) or board event; yields the reply's events until ``done``. */
 export async function* send(
   sessionId: string,
-  body: { text: string } | { board_event: BoardEvent },
+  body: { text: string; ply?: number } | { board_event: BoardEvent },
   signal?: AbortSignal,
 ): AsyncGenerator<ServerEvent> {
   const response = await fetch(`${BASE}/coach/sessions/${sessionId}/messages`, {

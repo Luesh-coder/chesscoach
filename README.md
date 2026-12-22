@@ -35,7 +35,7 @@ Stockfish does the chess and Claude does the talking. The language model never p
   - a few key steps chosen for your level.
 
   Claude writes the narration. At the critical "only moves" in the line, an optional quiz asks what you would play.
-- **Ask the coach.** Type a question about the game. The coach answers with the engine and board tools, as a short card: the answer in one line, up to three points (click one to see it on the board with arrows), a next step and a lesson. When a point is about what happens next, **Walk me through it** steps through the engine's line on the board, one move at a time, with a note for each move.
+- **Ask the coach.** Type a question about the game. The coach answers with the engine and board tools, as a short card: the answer in one line, up to three points (click one to see it on the board with arrows), a next step and a lesson. When a point is about what happens next, **Walk me through it** steps through the engine's line on the board, one move at a time, with a note for each move. Click an earlier move first and the question is about that move: **What was better here?** asks for the alternatives in one click.
 - **Explanations that fit your level.** Explanations for beginners (under 1000), intermediate players (1000–1799) and advanced players (1800+) differ in depth and in the number of steps.
 - **Human-like sparring.** The coach doesn't just play Stockfish's top move. It samples from Stockfish's five best moves, weighted by your chosen strength, and seeds the sample so games replay exactly.
 - **Imported games.** A pasted PGN is rated move by move in the background, without holding up live play.
@@ -280,7 +280,7 @@ uv run python scripts/eval_narration.py --fake
 | `POST /coach/sessions` | Start a game: `{user_color, opponent_rating?, rating?, pgn? or start_fen?}` |
 | `GET /coach/sessions/{id}` | The game, every move with its rating, and the conversation |
 | `GET /coach/sessions/{id}/events` | Server-sent events for background work: move ratings (`move_rated`), for played and imported games |
-| `POST /coach/sessions/{id}/messages` | Send `{board_event}` or `{text}`. The reply streams as server-sent events and ends with `done` |
+| `POST /coach/sessions/{id}/messages` | Send `{board_event}` or `{text, ply?}`, where `ply` is the earlier move the question is about (0: the start). The reply streams as server-sent events and ends with `done` |
 | `GET /me`, `PATCH /me/profile` | The current user and their rating |
 | `GET /healthz` | Liveness check |
 

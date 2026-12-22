@@ -185,3 +185,36 @@ async def test_me_and_my_rating(client, fake_engine):
     assert me["profile"] == {"rating": 2100, "rating_source": "self"}
     state = await start(client)
     assert state["level"]["band"] == "advanced" and state["game"]["opponent_rating"] == 2100
+
+
+async def test_a_question_about_an_earlier_move(client, services, fake_engine):
+    fake_engine(FlatAnalyser())
+    state = await start(client, pgn="1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 *")
+    await services.tasks.drain()
+    url, moves = f"/coach/sessions/{state['id']}", state["game"]["moves"]
+
+    events = await post(client, state["id"], {"text": "What was better?", "ply": 3})
+    name, reply = events[-1]
+    assert name == "text"
+    # The fake coach analyses pos 1: the position the move was played from.
+    assert reply["answer"]["points"][0]["board"]["fen"] == moves[2]["fen_before"]
+    assert reply["positions"]["2"] == moves[2]["fen_after"]
+    messages = (await client.get(url)).json()["messages"]
+    assert messages[0]["data"] == {"ply": 3, "label": "2. Nf3"}
+
+    # A later question sees which move the first was about.
+    await post(client, state["id"], {"text": "And now?"})
+    asked = [r for r in services.llm.requests if "And now?" in str(r.messages[-1]["content"])]
+    assert asked[0].messages[0]["content"] == "(About 2. Nf3) What was better?"
+    assert "Current position (pos 1)" in asked[0].messages[-1]["content"]
+
+    before = (await client.get(url)).json()["messages"]
+    events = await post(client, state["id"], {"text": "And here?", "ply": 7})
+    assert [(n, e["code"]) for n, e in events] == [("error", "bad_ply")]
+    assert (await client.get(url)).json()["messages"] == before
+
+    for body in (
+        {"text": "hi", "ply": -1},
+        {"board_event": {"type": "coach_move"}, "ply": 1},
+    ):
+        assert (await client.post(f"{url}/messages", json=body)).status_code == 422

@@ -8,6 +8,7 @@ export interface ChatEntry {
   role: "user" | "assistant";
   text: string;
   positions: Record<string, string>;
+  about?: string; // the earlier move a question was about, such as "7. Nf3"
   answer?: Answer | null; // the coach's answer laid out; plain text when absent
 }
 
@@ -21,13 +22,16 @@ interface Props {
   entries: ChatEntry[];
   busy: boolean;
   shown: PointRef | null;
+  about: string | null; // the earlier move questions are about now; null: the live position
+  suggestion: string; // what "What was better here?" asks
+  onLive: () => void;
   onAsk: (text: string) => void;
   onChip: (preview: MovePreview) => void;
   onShowBoard: (ref: PointRef) => void;
   onWalk: (ref: PointRef) => void;
 }
 
-export function AskBox({ entries, busy, shown, onAsk, onChip, onShowBoard, onWalk }: Props) {
+export function AskBox({ entries, busy, shown, about, suggestion, onLive, onAsk, onChip, onShowBoard, onWalk }: Props) {
   const [text, setText] = useState("");
   const chat = useRef<HTMLOListElement>(null);
 
@@ -42,6 +46,11 @@ export function AskBox({ entries, busy, shown, onAsk, onChip, onShowBoard, onWal
       <ol className="chat" data-testid="chat" ref={chat}>
         {entries.map((entry, i) => (
           <li key={i} className={entry.role}>
+            {entry.about && (
+              <span className="about" data-testid="chat-about">
+                About {entry.about}
+              </span>
+            )}
             {entry.answer ? (
               <AnswerCard
                 answer={entry.answer}
@@ -57,6 +66,17 @@ export function AskBox({ entries, busy, shown, onAsk, onChip, onShowBoard, onWal
           </li>
         ))}
       </ol>
+      {about !== null && (
+        <div className="asking-about">
+          <span data-testid="asking-about">Asking about {about}</span>
+          <button type="button" disabled={busy} onClick={() => onAsk(suggestion)} data-testid="ask-better">
+            What was better here?
+          </button>
+          <button type="button" onClick={onLive}>
+            Ask about now
+          </button>
+        </div>
+      )}
       <form
         onSubmit={(e) => {
           e.preventDefault();

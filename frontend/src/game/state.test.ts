@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MovePlayed, Rating } from "../api/events";
-import { currentFen, gameReducer, toMove, userWinPcts, type GameState } from "./state";
+import { currentFen, gameReducer, moveLabel, toMove, userWinPcts, type GameState } from "./state";
 
 const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 const AFTER_E4 = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
@@ -65,5 +65,12 @@ describe("gameReducer", () => {
     state = gameReducer(state, { type: "move_played", move: d4 });
     expect(state.moves.map((m) => m.san)).toEqual(["d4"]);
     expect(state.result).toBeNull();
+  });
+});
+
+describe("moveLabel", () => {
+  it("numbers White's and Black's moves", () => {
+    expect(moveLabel(e4)).toBe("1. e4");
+    expect(moveLabel(e5)).toBe("1... e5");
   });
 });

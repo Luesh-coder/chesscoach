@@ -84,6 +84,12 @@ export function sideToMove(fen: string): Side {
   return fen.split(" ")[1] === "b" ? "black" : "white";
 }
 
+/** A move with its number: "7. Nf3", or "7... Nf6" for Black. */
+export function moveLabel(move: Pick<MovePlayed, "san" | "fen_before">): string {
+  const number = move.fen_before.split(" ")[5];
+  return `${number}${sideToMove(move.fen_before) === "white" ? "." : "..."} ${move.san}`;
+}
+
 /** Who moves next at the end of the game: the player, the coach, or nobody (game over). */
 export function toMove(state: GameState): "user" | "coach" | null {
   if (state.result) return null;

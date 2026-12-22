@@ -195,8 +195,8 @@ class FakeLLM:
     ``responder`` maps a request to a reply: an ``LLMResponse``, a structured-output object
     (sent back as JSON text), or plain text. Without one, narration requests get an empty
     narration (so the walkthrough keeps its template text), and a question gets the engine's
-    view of the current position: the fake coach asks analyze_position, then answers with its
-    first line (see ``_fake_answer``).
+    view of the position asked about (pos 1): the fake coach asks analyze_position, then answers
+    with its first line (see ``_fake_answer``).
     Every request is kept in ``requests`` for tests to inspect.
     """
 
@@ -227,7 +227,7 @@ class FakeLLM:
 
 
 NOT_CONNECTED = "The coach's language model isn't connected (COACH_LLM=fake)."
-_CURRENT_FEN = re.compile(r"Current position \(pos 1\): (.+?), (?:white|black) to move")
+_POS_1_FEN = re.compile(r"[Pp]osition[^\n]* \(pos 1\): (.+?), (?:white|black) to move")
 
 
 def _default_reply(request: LLMRequest) -> LLMResponse | dict[str, Any] | str:
@@ -243,7 +243,7 @@ def _fake_answer(request: LLMRequest) -> LLMResponse | dict[str, Any]:
     last = request.messages[-1] if request.messages else {}
     content = last.get("content")
     if isinstance(content, str):
-        fen = _CURRENT_FEN.search(content)
+        fen = _POS_1_FEN.search(content)
         if fen is None:
             return plain
         args = {"fen": fen.group(1), "multipv": 1}

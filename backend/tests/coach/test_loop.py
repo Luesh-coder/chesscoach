@@ -336,3 +336,69 @@ async def test_the_turn_is_stored(services, fake_engine, game):
     assert rows[1].ui_events is None
     assert usage == 2
     json.dumps(rows[0].tool_result)  # stored as plain JSON
+
+
+# Questions about an earlier move
+
+OPENING = ["e4", "e5", "Nf3", "Nc6"]
+
+
+def fen_after(plies):
+    board = chess.Board()
+    for san in OPENING[:plies]:
+        board.push_san(san)
+    return board.fen()
+
+
+def looking_at(ply):
+    return GameContext(start_fen=START, moves_san=OPENING, user_color="white", ply=ply)
+
+
+def test_without_a_selected_move_the_coach_is_told_the_current_position():
+    game = looking_at(None)
+    assert game.fens == [fen_after(4)] and game.label is None
+    assert game.describe() == (
+        "The player has white; you, the coach, play the other side.\n"
+        "Moves so far: 1. e4 e5 2. Nf3 Nc6\n"
+        f"Current position (pos 1): {fen_after(4)}, white to move."
+    )
+
+
+@pytest.mark.parametrize(
+    ("ply", "label", "who", "before", "after"),
+    [
+        (3, "2. Nf3", "the player", "1. e4 e5", "2... Nc6"),
+        (2, "1... e5", "the other side", "1. e4", "2. Nf3 Nc6"),
+        (1, "1. e4", "the player", "(none)", "1... e5 2. Nf3 Nc6"),
+    ],
+)
+def test_a_selected_move_comes_with_the_positions_around_it(ply, label, who, before, after):
+    game = looking_at(ply)
+    assert game.label == label
+    assert game.fens == [fen_after(ply - 1), fen_after(ply), fen_after(4)]
+    text = game.describe()
+    assert f"{label}, played by {who}," in text
+    assert f"Moves before it: {before}\n" in text
+    assert f"Moves played afterwards: {after}\n" in text
+    assert f"Position before it (pos 1): {fen_after(ply - 1)}" in text
+    assert f"(pos 2): {fen_after(ply)}" in text
+    assert f"Latest position in the game (pos 3): {fen_after(4)}" in text
+
+
+def test_the_last_move_and_the_start_share_position_ids():
+    last = looking_at(4)
+    assert last.fens == [fen_after(3), fen_after(4)]
+    assert f"Latest position in the game (pos 2): {fen_after(4)}" in last.describe()
+    start = looking_at(0)
+    assert start.fens == [START, fen_after(4)] and start.label == "the starting position"
+    assert f"Selected position (pos 1): {START}" in start.describe()
+
+
+async def test_alternatives_to_an_earlier_move_pass_the_checker(services, fake_engine):
+    fake_engine(FlatAnalyser())
+    fen = fen_after(2)
+    analyse = tool_use_response(("t1", "analyze_position", {"fen": fen, "multipv": 1}))
+    services.llm = FakeLLM(replies(analyse, answer("[[move:a3|pos:1]] was the best move.")))
+    reply = final(await ask(services, looking_at(3), "What was better?"))
+    assert reply["check_status"] == "passed"
+    assert reply["positions"]["1"] == fen

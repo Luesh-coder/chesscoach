@@ -2,7 +2,7 @@ import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { ApiError, api, send, type BoardEvent } from "../api/client";
 import type { Answer, AnswerLine, Narration, Rating, SessionState, Walkthrough } from "../api/events";
 import type { MovePreview } from "../chips";
-import { currentFen, gameReducer, initialGame, sideToMove, toMove, userWinPcts } from "../game/state";
+import { currentFen, gameReducer, initialGame, moveLabel, sideToMove, toMove, userWinPcts } from "../game/state";
 import { lineBoard } from "../walkthrough/line";
 import { answered, boardAt, startWalk, type WalkView } from "../walkthrough/stepper";
 import { AskBox, type ChatEntry, type PointRef } from "./AskBox";
@@ -44,7 +44,7 @@ interface Sent {
   fen: string;
 }
 
-type Body = { text: string } | { board_event: BoardEvent };
+type Body = { text: string; ply?: number } | { board_event: BoardEvent };
 
 function chatFrom(session: SessionState): ChatEntry[] {
   return session.messages
@@ -54,6 +54,7 @@ function chatFrom(session: SessionState): ChatEntry[] {
       text: m.content!,
       positions: (m.data?.positions as Record<string, string> | undefined) ?? {},
       answer: (m.data?.answer as Answer | null | undefined) ?? null,
+      about: m.data?.label as string | undefined,
     }));
 }
 
@@ -168,6 +169,15 @@ export function GamePage({ session }: { session: SessionState }) {
   const plies = game.moves.length;
   const shownPly = viewPly ?? plies;
   const liveTurn = toMove(game);
+  // The earlier move on the board, which questions are then about; null on the live position.
+  const selectedMove = shownPly > 0 ? game.moves[shownPly - 1] : undefined;
+  const about =
+    shownPly < plies ? (selectedMove ? moveLabel(selectedMove) : "the starting position") : null;
+
+  function ask(text: string) {
+    setChat((c) => [...c, { role: "user", text, positions: {}, about: about ?? undefined }]);
+    void run(about === null ? { text } : { text, ply: shownPly });
+  }
 
   function playMove(uci: string, fenAfter: string): boolean {
     const live = shownPly === plies;
@@ -353,10 +363,17 @@ export function GamePage({ session }: { session: SessionState }) {
           onChip={showChip}
           onShowBoard={showPoint}
           onWalk={walkPoint}
-          onAsk={(text) => {
-            setChat((c) => [...c, { role: "user", text, positions: {} }]);
-            void run({ text });
+          about={about}
+          suggestion={
+            selectedMove
+              ? `What would have been better than ${moveLabel(selectedMove)}?`
+              : "What were the best options here?"
+          }
+          onLive={() => {
+            setPreview(null);
+            setViewPly(null);
           }}
+          onAsk={ask}
         />
       </div>
     </main>

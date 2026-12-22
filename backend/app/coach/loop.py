@@ -2,8 +2,9 @@
 
 The loop is ours, not the SDK's, so the claim checker sits between Claude and the player:
 
-1. Claude gets the question, the game so far and the current position (pos 1), and may call
-   the engine and board tools. Calls in one reply run concurrently and all their results go
+1. Claude gets the question, the game so far and the current position (pos 1), or, for a
+   question about an earlier move, the positions before and after it; and may call the engine
+   and board tools. Calls in one reply run concurrently and all their results go
    back in one message; failures go back as ``is_error`` results for Claude to work around.
 2. The turn is bounded: ``TurnContext``'s tool-call budget, ``TURN_TIMEOUT_S`` of wall clock and
    ``MAX_REQUESTS`` model requests.
@@ -357,25 +358,55 @@ class Reply:
     draft: Draft | None = None  # None for the plain templates
 
 
+START_LABEL = "the starting position"
+
+
 @dataclass
 class GameContext:
-    """What the coach is told about the game: positions and moves only, nothing personal."""
+    """What the coach is told about the game: positions and moves only, nothing personal.
+
+    ``ply`` is the earlier move the player is looking at (0: the starting position), when the
+    question is about that rather than the current position."""
 
     start_fen: str
     moves_san: list[str]
     user_color: str  # "white" or "black"
+    ply: int | None = None
 
-    @property
-    def current_fen(self) -> str:
+    def fen_after(self, plies: int) -> str:
         board = chess.Board(self.start_fen)
-        for san in self.moves_san:
+        for san in self.moves_san[:plies]:
             board.push_san(san)
         return board.fen()
 
-    def describe(self) -> str:
-        board = chess.Board(self.start_fen)
-        numbered = []
-        for san in self.moves_san:
+    @property
+    def current_fen(self) -> str:
+        return self.fen_after(len(self.moves_san))
+
+    @property
+    def fens(self) -> list[str]:
+        """The positions ``describe`` names, in pos id order (ids start at 1)."""
+        if self.ply is None:
+            return [self.current_fen]
+        plies = (max(self.ply - 1, 0), self.ply, len(self.moves_san))
+        return list(dict.fromkeys(self.fen_after(n) for n in plies))
+
+    @property
+    def label(self) -> str | None:
+        """The selected move as "7. Nf3" or "7... Nf6"; None without one."""
+        if self.ply is None:
+            return None
+        if self.ply == 0:
+            return START_LABEL
+        board = chess.Board(self.fen_after(self.ply - 1))
+        dots = "." if board.turn == chess.WHITE else "..."
+        return f"{board.fullmove_number}{dots} {self.moves_san[self.ply - 1]}"
+
+    def _numbered(self, start: int, end: int) -> str:
+        """Moves ``start`` to ``end`` (as list indices) with their move numbers."""
+        board = chess.Board(self.fen_after(start))
+        numbered: list[str] = []
+        for san in self.moves_san[start:end]:
             number = board.fullmove_number
             if board.turn == chess.WHITE:
                 numbered.append(f"{number}. {san}")
@@ -384,14 +415,52 @@ class GameContext:
             else:
                 numbered.append(san)
             board.push_san(san)
+        return " ".join(numbered) or "(none)"
+
+    def describe(self) -> str:
+        if self.ply is not None:
+            return self._describe_selected(self.ply)
+        board = chess.Board(self.current_fen)
         lines = [
             f"The player has {self.user_color}; you, the coach, play the other side.",
-            f"Moves so far: {' '.join(numbered) if numbered else '(none)'}",
+            f"Moves so far: {self._numbered(0, len(self.moves_san))}",
             f"Current position (pos 1): {board.fen()}, {'white' if board.turn else 'black'} "
             "to move.",
         ]
         if self.start_fen != chess.STARTING_FEN:
             lines.insert(1, f"The game started from: {self.start_fen}")
+        return "\n".join(lines)
+
+    def _describe_selected(self, ply: int) -> str:
+        fens, total = self.fens, len(self.moves_san)
+
+        def position(name: str, plies: int) -> str:
+            fen = self.fen_after(plies)
+            turn = "white" if chess.Board(fen).turn else "black"
+            return f"{name} (pos {fens.index(fen) + 1}): {fen}, {turn} to move."
+
+        lines = [f"The player has {self.user_color}; you, the coach, play the other side."]
+        if self.start_fen != chess.STARTING_FEN:
+            lines.append(f"The game started from: {self.start_fen}")
+        if ply == 0:
+            lines += [
+                "The player is looking back at the starting position, and asks about that.",
+                position("Selected position", 0),
+            ]
+        else:
+            mover = "white" if chess.Board(self.fen_after(ply - 1)).turn else "black"
+            who = "the player" if mover == self.user_color else "the other side"
+            lines += [
+                f"The player is looking back at an earlier move, {self.label}, played by {who}, "
+                "and asks about that.",
+                f"Moves before it: {self._numbered(0, ply - 1)}",
+                position("Position before it", ply - 1),
+                position("Position after it, on the player's board", ply),
+            ]
+        lines += [
+            f"Moves played afterwards: {self._numbered(ply, total)}",
+            position("Latest position in the game", total),
+        ]
         return "\n".join(lines)
 
 
@@ -407,12 +476,13 @@ class AskTurn:
 
     def __post_init__(self) -> None:
         self.ctx = TurnContext.start(
-            initial_fen=self.game.current_fen,
             max_tool_calls=MAX_TOOL_CALLS,
             allowed_tools=frozenset(ASK_TOOLS),
             session_id=str(self.session_id) if self.session_id else None,
             user_id=str(self.user_id) if self.user_id else None,
         )
+        for fen in self.game.fens:
+            self.ctx.register_position(fen)
         self.outputs: list[dict[str, Any]] = []  # successful tool outputs, for the checker
         self.model: str | None = None
 

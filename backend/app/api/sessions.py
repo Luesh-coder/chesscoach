@@ -6,7 +6,8 @@
 ``GET /coach/sessions/{id}/events``       server-sent events for work in the background: every
                                           move's rating (``move_rated``), and ``rating_done``
                                           when an imported game is rated.
-``POST /coach/sessions/{id}/messages``    a question (``text``) or a board event; the reply
+``POST /coach/sessions/{id}/messages``    a question (``text``, with ``ply`` when it is
+                                          about an earlier move) or a board event; the reply
                                           streams as server-sent events (``app.api.events``),
                                           ending with ``done``. A move's stream ends once the
                                           coach has replied; ratings come on ``/events``.
@@ -37,7 +38,7 @@ from app.coach.quiz import quiz_result
 from app.coach.records import add_message
 from app.games.opponent import clamp_rating
 from app.games.pgn import MAX_PGN_BYTES, PgnError, import_fen, import_pgn
-from app.games.play import GameView, load_game, move_out, play_coach_move, play_user_move
+from app.games.play import GameView, PlayError, load_game, move_out, play_coach_move, play_user_move
 from app.games.rating import rate_imported_game
 from app.models import CoachMessage, CoachSession, Game, GameMove, LearnerProfile
 from app.services import Services
@@ -98,12 +99,15 @@ BoardEvent = Annotated[
 
 class PostMessage(BaseModel):
     text: str | None = Field(default=None, min_length=1, max_length=2000)
+    ply: int | None = Field(default=None, ge=0)  # the earlier move asked about; 0: the start
     board_event: BoardEvent | None = None
 
     @model_validator(mode="after")
     def exactly_one(self) -> PostMessage:
         if (self.text is None) == (self.board_event is None):
             raise ValueError("send either text or a board_event")
+        if self.ply is not None and self.text is None:
+            raise ValueError("ply goes with text; a board_event has its own")
         return self
 
 
@@ -330,9 +334,15 @@ async def post_message(
             )
         else:
             assert body.text is not None
-            turn = await _ask_turn(services, coach_session, game, body.text, level)
+            turn = await _ask_turn(services, coach_session, game, body.text, level, body.ply)
+            about = None if body.ply is None else {"ply": body.ply, "label": turn.game.label}
             await add_message(
-                services.sessionmaker, session_id, role="user", kind="text", content=body.text
+                services.sessionmaker,
+                session_id,
+                role="user",
+                kind="text",
+                content=body.text,
+                data=about,
             )
             async for e in ask_flow(turn):
                 yield e
@@ -349,7 +359,12 @@ async def post_message(
 
 
 async def _ask_turn(
-    services: Services, coach_session: CoachSession, game: Game, text: str, level: Level
+    services: Services,
+    coach_session: CoachSession,
+    game: Game,
+    text: str,
+    level: Level,
+    ply: int | None = None,
 ) -> AskTurn:
     async with services.sessionmaker() as session:
         view = await load_game(session, game.id)
@@ -363,12 +378,15 @@ async def _ask_turn(
                 .order_by(CoachMessage.id)
             )
         )
+    if ply is not None and ply > len(view.moves):
+        raise PlayError("bad_ply", f"the game has only {len(view.moves)} moves")
     return AskTurn(
         services,
         GameContext(
             start_fen=game.start_fen,
             moves_san=[row.san for row in view.moves],
             user_color=game.user_color,
+            ply=ply,
         ),
         text,
         level,
@@ -380,16 +398,19 @@ async def _ask_turn(
 
 def _history(rows: list[CoachMessage]) -> list[dict[str, str]]:
     """Earlier questions and answers as alternating plain-text turns. Move tags are stripped:
-    their position ids belonged to their own turn."""
+    their position ids belonged to their own turn. A question about an earlier move says which."""
     out: list[dict[str, str]] = []
     for row in rows:
         if not row.content:
             continue
+        content = strip_tags(row.content) if row.role == "assistant" else row.content
+        if row.role == "user" and (label := (row.data or {}).get("label")):
+            content = f"(About {label}) {content}"
         expected = "user" if not out or out[-1]["role"] == "assistant" else "assistant"
         if row.role == expected:
-            out.append({"role": row.role, "content": strip_tags(row.content)})
+            out.append({"role": row.role, "content": content})
         elif row.role == "user":  # a question that got no answer: keep the newer one
-            out[-1] = {"role": "user", "content": row.content}
+            out[-1] = {"role": "user", "content": content}
     if out and out[-1]["role"] == "user":
         out.pop()  # the turn being answered now is added by the loop itself
     return out

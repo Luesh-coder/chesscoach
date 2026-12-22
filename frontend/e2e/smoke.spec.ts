@@ -101,6 +101,21 @@ test("play the coach, open a brilliant move's deep analysis, quiz, ask, take bac
   await expect(page.getByTestId("line-walk")).toBeHidden();
   await expect(page.getByTestId("move-1")).toBeVisible();
 
+  // Look back at the first move and ask what was better: the answer is about the position it was
+  // played from.
+  await expect(page.getByTestId("asking-about")).toBeHidden();
+  await page.getByTestId("move-1").click();
+  await expect(page.getByTestId("asking-about")).toContainText("Bxh7+");
+  await page.getByTestId("ask-better").click();
+  await expect(reply).toHaveCount(2, { timeout: 30_000 });
+  await expect(page.getByTestId("chat-about")).toContainText("Bxh7+");
+  await reply.nth(1).getByTestId("answer-point").first().click({ position: { x: 6, y: 4 } });
+  expect(await boardFen(page)).toBe(GREEK_GIFT);
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(page.getByTestId("asking-about")).toBeVisible(); // still on the selected move
+  await page.getByRole("button", { name: "Ask about now" }).click();
+  await expect(page.getByTestId("asking-about")).toBeHidden();
+
   // Take back: from the start, play a different first move.
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Start" }).click();
