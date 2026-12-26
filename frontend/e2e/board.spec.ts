@@ -1,25 +1,9 @@
-import { expect, test, type Page } from "@playwright/test";
-
-// Board.tsx's animationDuration, plus a margin.
-const BOARD_SETTLE_MS = 400;
+import { expect, test } from "@playwright/test";
+import { board, BOARD_SETTLE_MS, slowCoach, square, startFrom } from "./helpers";
 
 // After a8 the coach's only legal move is Kh6, which it plays at once, with no engine search:
 // its reply lands while the board may still be sliding the promoted piece.
 const PROMOTE = "8/P4K1k/8/8/8/8/1P6/8 w - - 0 1";
-
-async function startFrom(page: Page, fen: string, color: "White" | "Black" = "White") {
-  const me = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/me"));
-  await page.goto("/");
-  await me;
-  await page.getByLabel(color, { exact: true }).check();
-  await page.getByLabel("A position (FEN)").check();
-  await page.getByTestId("start-text").fill(fen);
-  await page.getByTestId("start-button").click();
-  await page.locator('[data-square="a1"]').waitFor();
-  await page.waitForTimeout(BOARD_SETTLE_MS);
-}
-
-const square = (name: string) => `[data-square="${name}"]`;
 
 test("a move after a promotion is played, not stuck as a premove", async ({ page }) => {
   await startFrom(page, PROMOTE);
@@ -30,17 +14,6 @@ test("a move after a promotion is played, not stuck as a premove", async ({ page
   await page.dragAndDrop(square("b2"), square("b3"));
   await expect(page.getByTestId("move-3")).toContainText("b3", { timeout: 10_000 });
 });
-
-const board = (page: Page) => page.locator(".board");
-
-// Hold back the coach's reply (and the confirmation of the player's move with it).
-async function slowCoach(page: Page, ms: number) {
-  await page.route("**/messages", async (route) => {
-    const response = await route.fetch();
-    await new Promise((resolve) => setTimeout(resolve, ms));
-    await route.fulfill({ response });
-  });
-}
 
 // A test may end while a reply is still held back.
 test.afterEach(({ page }) => page.unrouteAll({ behavior: "ignoreErrors" }));
@@ -131,9 +104,13 @@ test("holding a piece shows its moves; click to move can be turned off", async (
   }
 
   const toggle = page.getByLabel("Click to move");
+  const settings = page.getByRole("button", { name: "Settings" });
+  await settings.click();
   await toggle.uncheck();
   await page.reload();
+  await settings.click();
   await expect(toggle).not.toBeChecked();
+  await settings.click();
   await page.locator(square("g1")).waitFor();
   await page.waitForTimeout(BOARD_SETTLE_MS);
   await page.click(square("g1"));
@@ -141,7 +118,12 @@ test("holding a piece shows its moves; click to move can be turned off", async (
   await page.click(square("f3"));
   await expect(page.locator(`${square("g1")} [data-piece="wN"]`)).toBeVisible();
 
+  await settings.click();
   await toggle.check();
+  // A click on the board closes the menu, and still counts.
+  await page.click(square("e1"));
+  await expect(toggle).toBeHidden();
+  await expect(board(page)).toHaveAttribute("data-targets", "d1 d2 f1 f2");
   await page.click(square("g1"));
   await page.click(square("f3"));
   await expect(page.getByTestId("move-1")).toContainText("Nxf3", { timeout: 30_000 });

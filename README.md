@@ -28,8 +28,12 @@ Stockfish does the chess and Claude does the talking. The language model never p
 ## Features
 
 - **Play the coach.** Pick a colour, your rating and the coach's strength (600–2400). Start from the initial position, a FEN, or a pasted PGN. Playing a move at an earlier ply replaces the later moves, so takebacks and "play on from here" both work.
-- **Familiar board controls.** Hold a piece to see where it can go, or turn on *Click to move*. Right-click to mark squares and right-drag to draw arrows. Step through the game with ← and →, choose the piece when a pawn promotes, and see at a glance which king is in check.
+- **Familiar board controls.** Hold a piece to see where it can go, or click it and then its square. Right-click to mark squares and right-drag to draw arrows. Step through the game with ← and →, choose the piece when a pawn promotes, and see at a glance which king is in check.
 - **Live move ratings.** Each move, yours and the coach's, is rated as it's played: *brilliant*, *best*, *good*, *inaccuracy*, *mistake* or *blunder*. It uses Lichess's win% formula and thresholds.
+- **Performance summary.** For you and the coach: how many moves got each rating, and the percentage that were correct (*brilliant*, *best* or *good*). Open it at any time; it opens by itself when the game ends.
+- **Captured pieces and sounds.** See what each side has taken and who is ahead in material. Captures, checks and checkmate each have their own sound.
+- **Your choice of display.** The *Settings* menu under the board turns click to move, the win% graph, the move ratings and the sounds on or off.
+- **Leave and come back.** Every move is saved as it's played. Unfinished games are listed on the start page, ready to continue.
 - **Deep analysis of brilliant moves.** Any brilliant move gets a walkthrough with:
   - the line that converts it;
   - the win% and material story;
@@ -122,7 +126,7 @@ chesscoach/
 │   │   ├── components/   # Board, move list, win% chart, walkthrough panel, ask box
 │   │   ├── game/         # Game state built from events
 │   │   └── walkthrough/  # Deep-analysis stepper and quiz
-│   └── e2e/              # Playwright smoke test
+│   └── e2e/              # Playwright browser tests
 ├── docker-compose.yml    # Local PostgreSQL and Redis
 ├── system-design.md      # Design of what is built today
 └── system-design-v1.md   # The full product plan
@@ -247,7 +251,7 @@ Tests that need Stockfish (`engine`) or PostgreSQL (`db`) are skipped when it is
 npm run lint                     # TypeScript type check
 npm test                         # unit tests (Vitest)
 npx playwright install chromium  # once, before the first e2e run
-npm run e2e                      # Playwright smoke test against the real backend with the fake LLM
+npm run e2e                      # Playwright browser tests against the real backend with the fake LLM
 ```
 
 The e2e test starts the backend and the dev server itself if they aren't already running. It plays a Greek gift sacrifice, opens the deep analysis, takes the quiz, asks a question and takes a move back.
@@ -279,6 +283,7 @@ uv run python scripts/eval_narration.py --fake
 | Request | What it does |
 |---|---|
 | `POST /coach/sessions` | Start a game: `{user_color, opponent_rating?, rating?, pgn? or start_fen?}` |
+| `GET /coach/sessions` | Your games that have moves, the last played first (up to 20). `?unfinished=true` leaves out those with a result |
 | `GET /coach/sessions/{id}` | The game, every move with its rating, and the conversation |
 | `GET /coach/sessions/{id}/events` | Server-sent events for background work: move ratings (`move_rated`), for played and imported games |
 | `POST /coach/sessions/{id}/messages` | Send `{board_event}` or `{text, ply?}`, where `ply` is the earlier move the question is about (0: the start). The reply streams as server-sent events and ends with `done` |

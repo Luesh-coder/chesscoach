@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import uuid
 from collections import defaultdict
 from collections.abc import AsyncIterator, Coroutine
 from dataclasses import dataclass, field
@@ -151,6 +152,8 @@ class Services:
     engines: EngineBudget = field(init=False)
     # Deep analyses running in the background for brilliant moves, by (fen, uci).
     warmups: dict[tuple[str, str], asyncio.Task[Any]] = field(default_factory=dict, repr=False)
+    # Games whose unrated moves are being rated, by game id (see games.rating).
+    rating_games: set[uuid.UUID] = field(default_factory=set, repr=False)
     _game_locks: dict[str, asyncio.Lock] = field(default_factory=dict, init=False, repr=False)
 
     def __post_init__(self) -> None:

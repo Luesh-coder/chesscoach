@@ -1,12 +1,8 @@
 import { useEffect } from "react";
+import { PIECES } from "../board/pieces";
 import type { PromotionPiece } from "../board/squares";
 
-const PIECES: { piece: PromotionPiece; name: string; glyph: string }[] = [
-  { piece: "q", name: "Queen", glyph: "♛" },
-  { piece: "n", name: "Knight", glyph: "♞" },
-  { piece: "r", name: "Rook", glyph: "♜" },
-  { piece: "b", name: "Bishop", glyph: "♝" },
-];
+const CHOICES: PromotionPiece[] = ["q", "n", "r", "b"];
 
 interface Props {
   square: string; // where the pawn promotes
@@ -39,9 +35,16 @@ export function PromotionPicker({ square, orientation, onPick, onCancel }: Props
         aria-label="Promote to"
         onClick={(e) => e.stopPropagation()}
       >
-        {PIECES.map(({ piece, name, glyph }, i) => (
-          <button key={piece} type="button" autoFocus={i === 0} aria-label={name} title={name} onClick={() => onPick(piece)}>
-            {glyph}
+        {CHOICES.map((piece, i) => (
+          <button
+            key={piece}
+            type="button"
+            autoFocus={i === 0}
+            aria-label={PIECES[piece].name}
+            title={PIECES[piece].name}
+            onClick={() => onPick(piece)}
+          >
+            {PIECES[piece].glyph}
           </button>
         ))}
       </div>

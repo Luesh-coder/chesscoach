@@ -3,14 +3,16 @@
 import contextlib
 import json
 import uuid
+from datetime import timedelta
 
 import chess
 import httpx
 import pytest
+from sqlalchemy import func, select, update
 
 from app.main import create_app
-from app.models import CoachSession, Game, User
-from tests.games.fakes import FlatAnalyser
+from app.models import CoachSession, Game, GameMove, User
+from tests.games.fakes import FlatAnalyser, make_game
 from tests.tools.deep.scripted import KBGVT, KBGVT_LINE, ScriptedAnalyser, script_line
 
 pytestmark = pytest.mark.db
@@ -218,3 +220,107 @@ async def test_a_question_about_an_earlier_move(client, services, fake_engine):
         {"board_event": {"type": "coach_move"}, "ply": 1},
     ):
         assert (await client.post(f"{url}/messages", json=body)).status_code == 422
+
+
+async def listed(client, **params):
+    response = await client.get("/coach/sessions", params=params)
+    assert response.status_code == 200, response.text
+    return response.json()["sessions"]
+
+
+async def test_unfinished_games_are_listed_the_last_played_first(client, services, fake_engine):
+    fake_engine(FlatAnalyser())
+    assert await listed(client, unfinished=True) == []
+    await start(client)  # never played: not listed
+    first = await start(client, opponent_rating=900)
+    second = await start(client, user_color="black", pgn="1. e4 e5 2. Nf3 *")
+    async with services.sessionmaker() as session:  # someone else's game: not listed
+        game_id = await make_game(session, moves=["e4", "e5"])
+        game = await session.get(Game, game_id)
+        session.add(CoachSession(user_id=game.user_id, mode="sparring", game_id=game_id, state={}))
+        await session.commit()
+    await post(client, first["id"], {"board_event": {"type": "move", "uci": "e2e4"}})
+
+    games = await listed(client, unfinished=True)
+    assert [g["id"] for g in games] == [first["id"], second["id"]]
+    state = (await client.get(f"/coach/sessions/{first['id']}")).json()["game"]
+    last = state["moves"][-1]
+    assert {k: v for k, v in games[0].items() if k != "played_at"} == {
+        "id": first["id"],
+        "source": "play",
+        "user_color": "white",
+        "opponent_rating": 900,
+        "result": None,
+        "plies": 2,
+        "last_move": last["san"],
+        "fen": last["fen_after"],
+        "to_move": "user",
+    }
+    assert games[0]["played_at"] > games[1]["played_at"]
+    assert (games[1]["source"], games[1]["plies"], games[1]["to_move"]) == ("pgn", 3, "user")
+
+    # Playing the other one brings it to the top.
+    await post(client, second["id"], {"board_event": {"type": "move", "uci": "b8c6"}})
+    games = await listed(client, unfinished=True)
+    assert [g["id"] for g in games] == [second["id"], first["id"]]
+    await services.tasks.drain()
+
+
+async def test_a_finished_game_leaves_the_list_until_it_is_taken_back(
+    client, services, fake_engine
+):
+    fake_engine(FlatAnalyser())
+    session_id = (await start(client, start_fen="6k1/5ppp/8/8/8/8/8/R3K3 w - - 0 1"))["id"]
+    events = await post(client, session_id, {"board_event": {"type": "move", "uci": "a1a8"}})
+    assert "game_over" in [name for name, _ in events]
+    assert await listed(client, unfinished=True) == []
+    [finished] = await listed(client)
+    assert (finished["result"], finished["to_move"]) == ("1-0", None)
+
+    await post(client, session_id, {"board_event": {"type": "move", "uci": "e1e2", "ply": 1}})
+    assert [g["id"] for g in await listed(client, unfinished=True)] == [session_id]
+    await services.tasks.drain()
+
+
+async def test_loading_a_game_rates_moves_whose_rating_was_lost(client, services, fake_engine):
+    engine = fake_engine(FlatAnalyser())
+    state = await start(client, pgn="1. e4 e5 2. Nf3 Nc6 *")
+    await services.tasks.drain()
+    game_id = uuid.UUID(state["game"]["id"])
+
+    async def lose_ratings(plies, age):
+        async with services.sessionmaker() as session:
+            await session.execute(
+                update(GameMove)
+                .where(GameMove.game_id == game_id, GameMove.ply.in_(plies))
+                .values(classification=None, created_at=func.now() - age)
+            )
+            await session.commit()
+
+    async def unrated():
+        async with services.sessionmaker() as session:
+            return list(
+                await session.scalars(
+                    select(GameMove.ply).where(
+                        GameMove.game_id == game_id, GameMove.classification.is_(None)
+                    )
+                )
+            )
+
+    # Recent: its rating may still be on the way.
+    await lose_ratings([4], timedelta(seconds=20))
+    await client.get(f"/coach/sessions/{state['id']}")
+    await services.tasks.drain()
+    assert await unrated() == [4]
+
+    # Old: rated again, in one run however often the game is loaded meanwhile.
+    await lose_ratings([3, 4], timedelta(minutes=5))
+    engine.delay = 0.05
+    async with services.broker.subscribe(str(game_id)) as queue:
+        for _ in range(3):
+            await client.get(f"/coach/sessions/{state['id']}")
+        await services.tasks.drain()
+        events = [queue.get_nowait() for _ in range(queue.qsize())]
+    assert await unrated() == []
+    assert [e.data["ply"] for e in events if e.name == "move_rated"] == [3, 4]
+    assert services.rating_games == set()

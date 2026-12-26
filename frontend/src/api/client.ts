@@ -1,6 +1,6 @@
 // The coach API. Requests go to /api, which the dev server forwards to the backend.
 
-import { EVENT_NAMES, type Me, type ServerEvent, type SessionState } from "./events";
+import { EVENT_NAMES, type ListedSession, type Me, type ServerEvent, type SessionState } from "./events";
 import { SseParser } from "./sse";
 
 const BASE = "/api";
@@ -41,6 +41,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ mode: "sparring", ...body }),
     }),
+  /** The player's games that have no result yet, the last played first. */
+  unfinished: () => json<{ sessions: ListedSession[] }>("/coach/sessions?unfinished=true"),
   session: (id: string) => json<SessionState>(`/coach/sessions/${id}`),
 };
 

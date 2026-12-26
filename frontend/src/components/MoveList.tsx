@@ -13,11 +13,12 @@ export const BADGES: Record<Classification, { symbol: string; label: string }> =
 interface Props {
   moves: MovePlayed[];
   selected: number; // the ply shown on the board (0 = start)
+  ratings: boolean; // show each move's rating, and the way into a brilliant one's deep analysis
   onSelect: (ply: number) => void;
   onDeepAnalysis: (ply: number) => void;
 }
 
-export function MoveList({ moves, selected, onSelect, onDeepAnalysis }: Props) {
+export function MoveList({ moves, selected, ratings, onSelect, onDeepAnalysis }: Props) {
   const rows: { number: number; white?: MovePlayed; black?: MovePlayed }[] = [];
   for (const move of moves) {
     const [, side, , , , full] = move.fen_before.split(" ");
@@ -37,8 +38,8 @@ export function MoveList({ moves, selected, onSelect, onDeepAnalysis }: Props) {
       {rows.map((row) => (
         <li key={row.number} className="move-row">
           <span className="move-number">{row.number}.</span>
-          <MoveCell move={row.white} selected={selected} onSelect={onSelect} onDeep={onDeepAnalysis} />
-          <MoveCell move={row.black} selected={selected} onSelect={onSelect} onDeep={onDeepAnalysis} />
+          <MoveCell move={row.white} selected={selected} ratings={ratings} onSelect={onSelect} onDeep={onDeepAnalysis} />
+          <MoveCell move={row.black} selected={selected} ratings={ratings} onSelect={onSelect} onDeep={onDeepAnalysis} />
         </li>
       ))}
     </ol>
@@ -48,11 +49,13 @@ export function MoveList({ moves, selected, onSelect, onDeepAnalysis }: Props) {
 function MoveCell({
   move,
   selected,
+  ratings,
   onSelect,
   onDeep,
 }: {
   move?: MovePlayed;
   selected: number;
+  ratings: boolean;
   onSelect: (ply: number) => void;
   onDeep: (ply: number) => void;
 }) {
@@ -67,7 +70,7 @@ function MoveCell({
         data-testid={`move-${move.ply}`}
       >
         {move.san}
-        {badge ? (
+        {!ratings ? null : badge ? (
           <span className={`badge ${move.rating!.classification}`} title={badge.label}>
             {badge.symbol}
           </span>
@@ -77,7 +80,7 @@ function MoveCell({
           </span>
         )}
       </button>
-      {move.rating?.brilliant && (
+      {ratings && move.rating?.brilliant && (
         <button
           type="button"
           className="deep-button"

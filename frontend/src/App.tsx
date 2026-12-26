@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api } from "./api/client";
+import { ContinueGames } from "./components/ContinueGames";
 import { GamePage } from "./components/GamePage";
 import { NewSession } from "./components/NewSession";
 
@@ -22,6 +23,7 @@ export function App() {
     queryFn: () => api.session(sessionId!),
     enabled: sessionId !== null,
     staleTime: Infinity, // the game page keeps it current from the event stream
+    gcTime: 0, // but not this copy: coming back to the game loads it as it is by then
   });
 
   return (
@@ -31,7 +33,10 @@ export function App() {
         {sessionId && <a href="#/">New game</a>}
       </nav>
       {sessionId === null ? (
-        <NewSession onStarted={(s) => (window.location.hash = `#/session/${s.id}`)} />
+        <>
+          <ContinueGames />
+          <NewSession onStarted={(s) => (window.location.hash = `#/session/${s.id}`)} />
+        </>
       ) : session.data ? (
         <GamePage key={session.data.id} session={session.data} />
       ) : session.error ? (

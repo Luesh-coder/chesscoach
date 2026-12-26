@@ -154,7 +154,8 @@ A session is a game against the coach (`app/api/sessions.py`):
 | Request | What it does |
 |---|---|
 | `POST /coach/sessions` | Start a game: `{user_color, opponent_rating?, rating?, pgn? or start_fen?}`. An imported PGN keeps its main line only (comments, variations and NAGs are dropped) and is rated in the background. |
-| `GET /coach/sessions/{id}` | The game with every move and its rating, and the conversation. |
+| `GET /coach/sessions` | Your games that have moves, the last played first, up to 20: colour, coach strength, moves played, last move, position and whose turn it is. `?unfinished=true` leaves out those with a result. |
+| `GET /coach/sessions/{id}` | The game with every move and its rating, and the conversation. Moves still unrated after 2 minutes lost their rating (the server stopped, say), so loading the game rates them again in the background. |
 | `GET /coach/sessions/{id}/events` | Server-sent events for background work: every move's rating (`move_rated`), and `rating_done` when an imported game is rated. |
 | `POST /coach/sessions/{id}/messages` | `{board_event}` or `{text, ply?}` (`ply`: the earlier move the question is about, 0 for the start); the reply streams as server-sent events ending with `done`. |
 | `GET /me`, `PATCH /me/profile` | The user and their rating, which sets the level of explanations. |

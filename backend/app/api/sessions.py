@@ -1,6 +1,7 @@
 """Coach sessions: a game against the coach, with ratings, walkthroughs and questions.
 
 ``POST /coach/sessions``                 start one, from the start position, a FEN or a PGN.
+``GET /coach/sessions``                   the player's games, the last played first.
 ``GET /coach/sessions/{id}``              its state: the game, every move with its rating, and
                                           the conversation.
 ``GET /coach/sessions/{id}/events``       server-sent events for work in the background: every
@@ -17,13 +18,13 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 import chess
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette import EventSourceResponse
 
@@ -39,7 +40,7 @@ from app.coach.records import add_message
 from app.games.opponent import clamp_rating
 from app.games.pgn import MAX_PGN_BYTES, PgnError, import_fen, import_pgn
 from app.games.play import GameView, PlayError, load_game, move_out, play_coach_move, play_user_move
-from app.games.rating import rate_imported_game
+from app.games.rating import rate_unrated_moves
 from app.models import CoachMessage, CoachSession, Game, GameMove, LearnerProfile
 from app.services import Services
 
@@ -49,6 +50,9 @@ Rating = Annotated[int, Field(ge=100, le=3500)]
 UCI = Annotated[str, Field(min_length=2, max_length=10)]
 HISTORY_KINDS = ("text",)
 SHOWN_KINDS = ("text", "board_event", "narration")
+LISTED_GAMES = 20
+# Still unrated after this long: the rating was lost (the server stopped, or the engine failed).
+RATING_LOST_AFTER = timedelta(minutes=2)
 
 
 # Requests
@@ -188,7 +192,74 @@ async def session_state(services: Services, coach_session: CoachSession) -> dict
     }
 
 
+async def _rate_lost_moves(services: Services, game_id: uuid.UUID) -> None:
+    """Rate, in the background, moves whose rating never came."""
+    async with services.sessionmaker() as session:
+        lost = await session.scalar(
+            select(GameMove.ply)
+            .where(
+                GameMove.game_id == game_id,
+                GameMove.classification.is_(None),
+                GameMove.created_at < func.now() - RATING_LOST_AFTER,
+            )
+            .limit(1)
+        )
+    if lost is not None:
+        services.tasks.spawn(rate_unrated_moves(services, game_id), name=f"rate:{game_id}")
+
+
 # Endpoints
+
+
+@router.get("")
+async def list_sessions(
+    services: ServicesDep, user_id: UserDep, unfinished: bool = False
+) -> dict[str, Any]:
+    """The player's games with at least one move, the last played first; ``unfinished``: only
+    those without a result."""
+    newest = (
+        select(
+            GameMove.game_id,
+            func.max(GameMove.ply).label("plies"),
+            func.max(GameMove.created_at).label("played_at"),
+        )
+        .group_by(GameMove.game_id)
+        .subquery()
+    )
+    query = (
+        select(CoachSession, Game, GameMove, newest.c.played_at)
+        .join(Game, Game.id == CoachSession.game_id)
+        .join(newest, newest.c.game_id == Game.id)
+        .join(GameMove, (GameMove.game_id == Game.id) & (GameMove.ply == newest.c.plies))
+        .where(CoachSession.user_id == user_id)
+        .order_by(newest.c.played_at.desc(), CoachSession.id)
+        .limit(LISTED_GAMES)
+    )
+    if unfinished:
+        query = query.where(Game.result.is_(None))
+    async with services.sessionmaker() as session:
+        rows = (await session.execute(query)).all()
+    return {"sessions": [_listed(*row) for row in rows]}
+
+
+def _listed(
+    coach_session: CoachSession, game: Game, last: GameMove, played_at: datetime
+) -> dict[str, Any]:
+    board = chess.Board(last.fen_before)
+    board.push(chess.Move.from_uci(last.uci))
+    users_turn = board.turn == (game.user_color == "white")
+    return {
+        "id": str(coach_session.id),
+        "source": game.source,
+        "user_color": game.user_color,
+        "opponent_rating": game.opponent_rating,
+        "result": game.result,
+        "plies": last.ply,
+        "last_move": last.san,
+        "fen": board.fen(),
+        "to_move": None if game.result else "user" if users_turn else "coach",
+        "played_at": played_at.isoformat(),
+    }
 
 
 @router.post("", status_code=201)
@@ -250,7 +321,7 @@ async def create_session(
         await session.commit()
 
     if imported.moves:
-        services.tasks.spawn(rate_imported_game(services, game.id), name=f"rate:{game.id}")
+        services.tasks.spawn(rate_unrated_moves(services, game.id), name=f"rate:{game.id}")
     return await session_state(services, coach_session)
 
 
@@ -265,7 +336,10 @@ async def _level_for_new_game(
 async def get_session(
     session_id: uuid.UUID, services: ServicesDep, user_id: UserDep
 ) -> dict[str, Any]:
-    return await session_state(services, await _load(services, session_id, user_id))
+    coach_session = await _load(services, session_id, user_id)
+    assert coach_session.game_id is not None
+    await _rate_lost_moves(services, coach_session.game_id)
+    return await session_state(services, coach_session)
 
 
 @router.get("/{session_id}/events")

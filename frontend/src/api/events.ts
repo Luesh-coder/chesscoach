@@ -248,6 +248,21 @@ export interface SessionState {
   messages: SessionMessage[];
 }
 
+// GET /coach/sessions
+
+export interface ListedSession {
+  id: string;
+  source: "play" | "pgn";
+  user_color: Side;
+  opponent_rating: number;
+  result: string | null;
+  plies: number;
+  last_move: string;
+  fen: string; // after the last move
+  to_move: "user" | "coach" | null;
+  played_at: string;
+}
+
 export interface Me {
   id: string;
   display_name: string;

@@ -2,14 +2,20 @@ import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { ApiError, api, send, type BoardEvent } from "../api/client";
 import type { Answer, AnswerLine, Narration, Rating, SessionState, Walkthrough } from "../api/events";
 import type { MovePreview } from "../chips";
+import { capturesBySide, materialLead, type Played } from "../game/captures";
+import { performanceOf } from "../game/performance";
 import { currentFen, gameReducer, initialGame, moveLabel, sideToMove, toMove, userWinPcts } from "../game/state";
-import { loadClickToMove, saveClickToMove } from "../settings";
+import { loadSettings, saveSetting, type Settings } from "../settings";
+import { playSound, soundFor, unlockSound } from "../sound";
 import { lineBoard } from "../walkthrough/line";
 import { answered, boardAt, startWalk, type WalkView } from "../walkthrough/stepper";
 import { AskBox, type ChatEntry, type PointRef } from "./AskBox";
 import { Board, type Arrow } from "./Board";
+import { CapturedPieces } from "./CapturedPieces";
 import { LineWalkPanel } from "./LineWalkPanel";
 import { MoveList } from "./MoveList";
+import { PerformancePanel } from "./PerformancePanel";
+import { SettingsMenu } from "./SettingsMenu";
 import { WalkthroughPanel } from "./WalkthroughPanel";
 import { WinGraph } from "./WinGraph";
 
@@ -75,11 +81,37 @@ export function GamePage({ session }: { session: SessionState }) {
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const started = useRef(false);
-  const [clickToMove, setClickToMove] = useState(loadClickToMove);
+  const [settings, setSettings] = useState(loadSettings);
+  // Whether the summary is open, once the player has said so; until then it opens at the end.
+  const [summaryOpen, setSummaryOpen] = useState<boolean | null>(null);
+
+  // Whether a move played now makes a sound: not when turned off, nor once the player has left
+  // the page (the coach's reply still comes in).
+  const audible = useRef(false);
+  useEffect(() => {
+    audible.current = settings.sounds;
+    return () => {
+      audible.current = false;
+    };
+  }, [settings.sounds]);
+  useEffect(() => {
+    if (navigator.userActivation?.hasBeenActive) unlockSound();
+    window.addEventListener("pointerdown", unlockSound);
+    window.addEventListener("keydown", unlockSound);
+    return () => {
+      window.removeEventListener("pointerdown", unlockSound);
+      window.removeEventListener("keydown", unlockSound);
+    };
+  }, []);
+  const sound = useCallback((fenBefore: string, fenAfter: string) => {
+    const name = audible.current ? soundFor(fenBefore, fenAfter) : null;
+    if (name) playSound(name);
+  }, []);
 
   const run = useCallback(
     async (body: Body) => {
-      const turn = "board_event" in body && ["move", "coach_move"].includes(body.board_event.type);
+      const type = "board_event" in body ? body.board_event.type : null;
+      const turn = type === "move" || type === "coach_move";
       setRunning(turn ? "turn" : "other");
       setError(null);
       try {
@@ -91,6 +123,8 @@ export function GamePage({ session }: { session: SessionState }) {
             case "move_played": {
               const ply = event.data.ply;
               dispatch({ type: "move_played", move: event.data });
+              // The player's own made its sound when they played it.
+              if (event.data.by !== "user") sound(event.data.fen_before, event.data.fen_after);
               setSent((s) => (s && s.ply === ply ? null : s));
               setViewPly(null);
               setPreview(null);
@@ -101,6 +135,7 @@ export function GamePage({ session }: { session: SessionState }) {
               break;
             case "game_over":
               dispatch({ type: "game_over", over: event.data });
+              setSummaryOpen(null);
               break;
             case "walkthrough":
               setLineWalk(null);
@@ -118,7 +153,12 @@ export function GamePage({ session }: { session: SessionState }) {
               break;
             }
             case "error":
-              setError(event.data.message);
+              if (type === "coach_move" && event.data.code === "your_turn") {
+                // The coach had not finished its move when this page loaded, and has since.
+                dispatch({ type: "load", session: await api.session(session.id) });
+              } else {
+                setError(event.data.message);
+              }
               break;
           }
         }
@@ -133,7 +173,7 @@ export function GamePage({ session }: { session: SessionState }) {
         setStatus(null);
       }
     },
-    [session.id, quizOn],
+    [session.id, quizOn, sound],
   );
 
   useEffect(() => {
@@ -143,11 +183,11 @@ export function GamePage({ session }: { session: SessionState }) {
     void run(next);
   }, [running, run]);
 
-  // A new game where the coach has White: it opens.
+  // The coach is to move: it opens a new game, or the player left before it had replied.
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    if (session.game.source === "play" && session.game.moves.length === 0 && session.game.to_move === "coach") {
+    if (session.game.source === "play" && session.game.to_move === "coach") {
       void run({ board_event: { type: "coach_move" } });
     }
   }, [session, run]);
@@ -216,6 +256,7 @@ export function GamePage({ session }: { session: SessionState }) {
     }
     const body = { board_event: { type: "move" as const, uci, ply: shownPly + 1 } };
     setSent({ ply: shownPly + 1, uci, fen: fenAfter });
+    sound(fen, fenAfter);
     if (running) queued.current = body;
     else void run(body);
     return true;
@@ -288,9 +329,33 @@ export function GamePage({ session }: { session: SessionState }) {
     };
   }
 
+  // What has been taken in the position shown; nothing over a board that isn't the game's.
+  const otherColor = game.userColor === "white" ? "black" : "white";
+  const gameShown = board.mode !== "preview" && board.mode !== "walk" && board.mode !== "line";
+  const shownMoves: Played[] = gameShown ? game.moves.slice(0, shownPly) : [];
+  if (gameShown && shownPly === plies && sent) {
+    shownMoves.push({ fen_before: currentFen(game), fen_after: sent.fen }); // not confirmed yet
+  }
+  const taken = capturesBySide(shownMoves);
+  const lead = gameShown ? materialLead(board.fen, game.userColor) : 0;
+
+  const otherName = session.game.source === "play" ? "Coach" : "Opponent";
+
+  function change(name: keyof Settings, on: boolean) {
+    setSettings((s) => ({ ...s, [name]: on }));
+    saveSetting(name, on);
+  }
+
   return (
     <main className="game">
       <div className="board-column">
+        <CapturedPieces
+          who={`the ${otherName.toLowerCase()}`}
+          color={game.userColor}
+          pieces={taken[otherColor]}
+          lead={-lead}
+          testId="taken-by-other"
+        />
         <Board
           key={board.mode}
           fen={board.fen}
@@ -300,8 +365,9 @@ export function GamePage({ session }: { session: SessionState }) {
           lastMove={board.lastMove}
           onMove={board.onMove}
           premoves={board.mode === "live" && board.onMove !== undefined}
-          clickToMove={clickToMove}
+          clickToMove={settings.clickToMove}
         />
+        <CapturedPieces who="you" color={otherColor} pieces={taken[game.userColor]} lead={lead} testId="taken-by-user" />
         <div className="board-controls">
           {stepping && (
             <>
@@ -313,17 +379,7 @@ export function GamePage({ session }: { session: SessionState }) {
               </button>
             </>
           )}
-          <label>
-            <input
-              type="checkbox"
-              checked={clickToMove}
-              onChange={(e) => {
-                setClickToMove(e.target.checked);
-                saveClickToMove(e.target.checked);
-              }}
-            />
-            Click to move
-          </label>
+          <SettingsMenu settings={settings} onChange={change} />
         </div>
         <div className="board-status" data-testid="board-status">
           {preview ? (
@@ -360,7 +416,7 @@ export function GamePage({ session }: { session: SessionState }) {
             title={lineWalk.title}
             positions={lineWalk.positions}
             index={lineWalk.index}
-            other={session.game.source === "play" ? "Coach" : "Opponent"}
+            other={otherName}
             onIndex={(index) => {
               setPreview(null);
               setLineWalk({ ...lineWalk, index });
@@ -389,10 +445,19 @@ export function GamePage({ session }: { session: SessionState }) {
           />
         ) : (
           <>
-            <WinGraph pcts={userWinPcts(game)} selected={shownPly} onSelect={setViewPly} />
+            {settings.winGraph && <WinGraph pcts={userWinPcts(game)} selected={shownPly} onSelect={setViewPly} />}
+            {(settings.ratings || game.result) && (
+              <PerformancePanel
+                {...performanceOf(game.moves)}
+                otherName={otherName}
+                open={summaryOpen ?? game.result !== null}
+                onToggle={() => setSummaryOpen(!(summaryOpen ?? game.result !== null))}
+              />
+            )}
             <MoveList
               moves={game.moves}
               selected={shownPly}
+              ratings={settings.ratings}
               onSelect={(ply) => {
                 setPreview(null);
                 setViewPly(ply === plies ? null : ply);
