@@ -25,6 +25,18 @@ button { font: inherit; cursor: pointer; }
 
 .game { display: grid; grid-template-columns: minmax(320px, 560px) minmax(320px, 1fr); gap: 1.5rem; padding: 1.5rem; }
 .board-column { display: grid; gap: 0.5rem; align-content: start; }
+.board { position: relative; }
+.board-controls { display: flex; align-items: center; gap: 0.5rem; }
+.board-controls button { min-width: 3rem; }
+.board-controls label { margin-left: auto; display: flex; align-items: center; gap: 0.35rem; font-size: 0.9rem; }
+.promotion { position: absolute; inset: 0; z-index: 20; background: rgba(29, 35, 40, 0.35); }
+.promotion-pieces { position: absolute; width: 12.5%; display: flex; background: #fff; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4); }
+.promotion-pieces.top { top: 0; flex-direction: column; }
+.promotion-pieces.bottom { bottom: 0; flex-direction: column-reverse; }
+.promotion-pieces button { width: 100%; aspect-ratio: 1; border: none; padding: 0; background: #cfd8dc; font-size: clamp(1.4rem, 7vw, 3rem); line-height: 1; }
+.promotion-pieces button:hover, .promotion-pieces button:focus-visible { background: #8fc1c1; }
+.promotion-pieces.white button { color: #fff; -webkit-text-stroke: 1px #1d2328; }
+.promotion-pieces.black button { color: #1d2328; }
 .board-status { min-height: 2rem; color: var(--muted); }
 .side-column { display: grid; gap: 1rem; align-content: start; }
 

@@ -3,6 +3,7 @@ import { ApiError, api, send, type BoardEvent } from "../api/client";
 import type { Answer, AnswerLine, Narration, Rating, SessionState, Walkthrough } from "../api/events";
 import type { MovePreview } from "../chips";
 import { currentFen, gameReducer, initialGame, moveLabel, sideToMove, toMove, userWinPcts } from "../game/state";
+import { loadClickToMove, saveClickToMove } from "../settings";
 import { lineBoard } from "../walkthrough/line";
 import { answered, boardAt, startWalk, type WalkView } from "../walkthrough/stepper";
 import { AskBox, type ChatEntry, type PointRef } from "./AskBox";
@@ -74,6 +75,7 @@ export function GamePage({ session }: { session: SessionState }) {
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const started = useRef(false);
+  const [clickToMove, setClickToMove] = useState(loadClickToMove);
 
   const run = useCallback(
     async (body: Body) => {
@@ -173,6 +175,30 @@ export function GamePage({ session }: { session: SessionState }) {
   const selectedMove = shownPly > 0 ? game.moves[shownPly - 1] : undefined;
   const about =
     shownPly < plies ? (selectedMove ? moveLabel(selectedMove) : "the starting position") : null;
+
+  // Step through the game's positions. A walkthrough has its own steps, and its own keys.
+  const stepping = !walk && !lineWalk;
+  const step = useCallback(
+    (by: 1 | -1) => {
+      const ply = Math.max(0, shownPly + by);
+      setPreview(null);
+      setViewPly(ply >= plies ? null : ply);
+    },
+    [shownPly, plies],
+  );
+  useEffect(() => {
+    if (!stepping) return;
+    function key(event: KeyboardEvent) {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const { target } = event;
+      if (target instanceof HTMLTextAreaElement) return;
+      if (target instanceof HTMLInputElement && target.type !== "checkbox") return;
+      if (event.key === "ArrowLeft") step(-1);
+      if (event.key === "ArrowRight") step(1);
+    }
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [stepping, step]);
 
   function ask(text: string) {
     setChat((c) => [...c, { role: "user", text, positions: {}, about: about ?? undefined }]);
@@ -274,7 +300,31 @@ export function GamePage({ session }: { session: SessionState }) {
           lastMove={board.lastMove}
           onMove={board.onMove}
           premoves={board.mode === "live" && board.onMove !== undefined}
+          clickToMove={clickToMove}
         />
+        <div className="board-controls">
+          {stepping && (
+            <>
+              <button type="button" aria-label="Previous move" title="Previous move (←)" disabled={shownPly === 0} onClick={() => step(-1)}>
+                ←
+              </button>
+              <button type="button" aria-label="Next move" title="Next move (→)" disabled={shownPly >= plies} onClick={() => step(1)}>
+                →
+              </button>
+            </>
+          )}
+          <label>
+            <input
+              type="checkbox"
+              checked={clickToMove}
+              onChange={(e) => {
+                setClickToMove(e.target.checked);
+                saveClickToMove(e.target.checked);
+              }}
+            />
+            Click to move
+          </label>
+        </div>
         <div className="board-status" data-testid="board-status">
           {preview ? (
             <button type="button" onClick={() => setPreview(null)}>

@@ -28,6 +28,7 @@ Stockfish does the chess and Claude does the talking. The language model never p
 ## Features
 
 - **Play the coach.** Pick a colour, your rating and the coach's strength (600–2400). Start from the initial position, a FEN, or a pasted PGN. Playing a move at an earlier ply replaces the later moves, so takebacks and "play on from here" both work.
+- **Familiar board controls.** Hold a piece to see where it can go, or turn on *Click to move*. Right-click to mark squares and right-drag to draw arrows. Step through the game with ← and →, choose the piece when a pawn promotes, and see at a glance which king is in check.
 - **Live move ratings.** Each move, yours and the coach's, is rated as it's played: *brilliant*, *best*, *good*, *inaccuracy*, *mistake* or *blunder*. It uses Lichess's win% formula and thresholds.
 - **Deep analysis of brilliant moves.** Any brilliant move gets a walkthrough with:
   - the line that converts it;
