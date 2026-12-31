@@ -112,16 +112,43 @@ export function GamePage({ session }: { session: SessionState }) {
   useEffect(() => {
     if (navigator.userActivation?.hasBeenActive) unlockSound();
     window.addEventListener("pointerdown", unlockSound);
+    window.addEventListener("pointerup", unlockSound); // a touch only counts once lifted
     window.addEventListener("keydown", unlockSound);
     return () => {
       window.removeEventListener("pointerdown", unlockSound);
+      window.removeEventListener("pointerup", unlockSound);
       window.removeEventListener("keydown", unlockSound);
     };
   }, []);
   const sound = useCallback((fenBefore: string, fenAfter: string) => {
-    const name = audible.current ? soundFor(fenBefore, fenAfter) : null;
-    if (name) playSound(name);
+    if (audible.current) playSound(soundFor(fenBefore, fenAfter));
   }, []);
+
+  // Stepping forward through moves makes their sounds, but not while the key is held down: they
+  // would pile up.
+  const keyHeld = useRef(false);
+  useEffect(() => {
+    const press = (event: KeyboardEvent) => {
+      keyHeld.current = event.repeat;
+    };
+    const release = () => {
+      keyHeld.current = false;
+    };
+    window.addEventListener("keydown", press, true); // before the handlers that step
+    window.addEventListener("keyup", release, true);
+    window.addEventListener("pointerdown", release, true);
+    return () => {
+      window.removeEventListener("keydown", press, true);
+      window.removeEventListener("keyup", release, true);
+      window.removeEventListener("pointerdown", release, true);
+    };
+  }, []);
+  const stepSound = useCallback(
+    (fenBefore: string, fenAfter: string) => {
+      if (!keyHeld.current) sound(fenBefore, fenAfter);
+    },
+    [sound],
+  );
 
   const run = useCallback(
     async (body: Body) => {
@@ -280,6 +307,7 @@ export function GamePage({ session }: { session: SessionState }) {
     const update = (retry: OpenMoment["retry"]) =>
       setMoment((m) => (m?.index === index && m.retry?.guess === fenAfter ? { index, retry } : m));
     setMoment({ index, retry: { guess: fenAfter, result: null } });
+    sound(shownMoment.fen, fenAfter);
     setError(null);
     api.retryMove(session.id, shownMoment.ply, uci).then(
       (result) => update({ guess: fenAfter, result }),
@@ -299,8 +327,10 @@ export function GamePage({ session }: { session: SessionState }) {
       const ply = Math.max(0, shownPly + by);
       setPreview(null);
       setViewPly(ply >= plies ? null : ply);
+      const move = by === 1 ? game.moves[shownPly] : undefined;
+      if (move) stepSound(move.fen_before, move.fen_after);
     },
-    [shownPly, plies],
+    [shownPly, plies, game.moves, stepSound],
   );
   useEffect(() => {
     if (!stepping) return;
@@ -338,8 +368,9 @@ export function GamePage({ session }: { session: SessionState }) {
     return true;
   }
 
-  function quizGuess(uci: string): boolean {
+  function quizGuess(uci: string, fenAfter: string): boolean {
     if (!walk || walk.view.awaiting === null || busy) return false;
+    sound(boardAt(walk.data, walk.view).fen, fenAfter);
     void run({
       board_event: { type: "quiz_guess", ply: walk.data.game_ply, line_ply: walk.view.awaiting, uci },
     });
@@ -512,6 +543,8 @@ export function GamePage({ session }: { session: SessionState }) {
             index={lineWalk.index}
             other={otherName}
             onIndex={(index) => {
+              const { line, index: from } = lineWalk;
+              if (index === from + 1) stepSound(lineBoard(line, from).fen, lineBoard(line, index).fen);
               setPreview(null);
               setLineWalk({ ...lineWalk, index });
             }}
@@ -528,6 +561,9 @@ export function GamePage({ session }: { session: SessionState }) {
             narration={walk.narration}
             view={walk.view}
             onView={(view) => {
+              if (view.index === walk.view.index + 1) {
+                stepSound(boardAt(walk.data, walk.view).fen, boardAt(walk.data, view).fen);
+              }
               setPreview(null);
               setQuizOn(view.quiz);
               setWalk({ ...walk, view });

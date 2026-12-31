@@ -41,7 +41,10 @@ button { font: inherit; cursor: pointer; }
 .captured .glyphs { font-size: 1.6rem; line-height: 1; }
 .captured .glyph { margin-left: 0.15rem; }
 .captured .glyph.again { margin-left: -0.45rem; }
-.captured .white { color: #fff; -webkit-text-stroke: 2px #1d2328; paint-order: stroke fill; }
+/* Half of the stroke shows, around the white shape painted over it. */
+.captured .white { color: #fff; -webkit-text-stroke: 4px #1d2328; paint-order: stroke fill; }
+.captured .white .glyph { margin-left: 0.3rem; }
+.captured .white .glyph.again { margin-left: -0.25rem; }
 .captured .black { color: #1d2328; }
 .captured .lead { color: var(--muted); font-size: 0.85rem; font-weight: 600; }
 .promotion { position: absolute; inset: 0; z-index: 20; background: rgba(29, 35, 40, 0.35); }

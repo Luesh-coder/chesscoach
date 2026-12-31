@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { Chess } from "chess.js";
+import { recordSounds, SOUNDS } from "./helpers";
 
 // Lichess puzzle J7l8B (CC0): the Greek gift, Bxh7+ Kxh7 Ng5+.
 const GREEK_GIFT = "r1bq1rk1/pp2nppp/2n1p3/2bpP3/8/2NB1N2/PPP2PPP/R1BQ1RK1 w - - 4 9";
@@ -33,6 +34,7 @@ async function boardFen(page: Page): Promise<string> {
 }
 
 test("play the coach, open a brilliant move's deep analysis, quiz, ask, take back", async ({ page }) => {
+  const heard = await recordSounds(page);
   await startForm(page, "2000");
   await page.getByLabel("A position (FEN)").check();
   await page.getByTestId("start-text").fill(GREEK_GIFT);
@@ -58,16 +60,22 @@ test("play the coach, open a brilliant move's deep analysis, quiz, ask, take bac
   await page.getByRole("button", { name: "Back", exact: true }).click();
 
   // Quiz: step forward until the walkthrough asks for a move, then guess one.
+  // Each step forward and the guess make one sound.
+  const oneSound = async () => expect(Object.values(SOUNDS)).toContainEqual(await heard());
   await page.getByTestId("quiz-toggle").check();
+  await heard();
   for (let i = 0; i < 12; i++) {
     if (await page.getByTestId("quiz-prompt").isVisible()) break;
     await page.getByTestId("walk-next").click();
+    if (!(await page.getByTestId("quiz-prompt").isVisible())) await oneSound();
   }
   if (await page.getByTestId("quiz-prompt").isVisible()) {
+    expect(await heard()).toEqual([]); // asking isn't a move
     const board = new Chess(await boardFen(page));
     const guess = board.moves({ verbose: true })[0]!;
     await drag(page, guess.from, guess.to);
     await expect(page.getByTestId("quiz-result")).toBeVisible({ timeout: 30_000 });
+    await oneSound();
   } else {
     test.info().annotations.push({ type: "note", description: "no only-move to quiz in this line" });
   }

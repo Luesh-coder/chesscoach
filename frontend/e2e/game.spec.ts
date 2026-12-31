@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { board, BOARD_SETTLE_MS, slowCoach, square, startFrom } from "./helpers";
+import { board, BOARD_SETTLE_MS, recordSounds, slowCoach, SOUNDS, square, startFrom } from "./helpers";
 
 const FIRST = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 // Qg7+ leaves the coach one legal move: Kxg7.
@@ -41,37 +41,35 @@ test("captured pieces follow the position shown", async ({ page }) => {
   await expect(taken(page, "user")).toHaveAttribute("data-pieces", "r");
 });
 
-test("captures, checks and checkmate each make their own sound, once", async ({ page }) => {
-  // Records each sound's notes instead of playing them.
-  await page.addInitScript(() => {
-    const heard: number[] = [];
-    const param = (log = false) => ({
-      setValueAtTime: (value: number) => log && heard.push(value),
-      exponentialRampToValueAtTime: () => {},
-    });
-    class FakeAudio {
-      state = "running";
-      currentTime = 0;
-      destination = {};
-      resume = async () => {};
-      createOscillator = () => ({ frequency: param(true), connect: (to: unknown) => to, start() {}, stop() {} });
-      createGain = () => ({ gain: param(), connect: (to: unknown) => to });
-    }
-    Object.assign(window, { AudioContext: FakeAudio, heard });
-  });
-  const heard = () => page.evaluate(() => (window as unknown as { heard: number[] }).heard.splice(0));
-  const [CAPTURE, CHECK, CHECKMATE] = [[320, 1500], [660, 990], [784, 622, 523, 392, 262]] as const;
+test("moves, captures, checks and checkmate each make their own sound, once", async ({ page }) => {
+  const heard = await recordSounds(page);
+  const { MOVE, CAPTURE, CHECK, CHECKMATE } = SOUNDS;
 
   await startFrom(page, LOSE_QUEEN);
   await page.dragAndDrop(square("g1"), square("g7"));
   await expect(page.getByTestId("move-2")).toContainText("Kxg7", { timeout: 30_000 });
   await page.waitForTimeout(BOARD_SETTLE_MS);
   expect(await heard()).toEqual([...CHECK, ...CAPTURE]); // the player's, then the coach's
+
+  // Stepping back is silent; stepping forward plays the move again.
   await page.keyboard.press("ArrowLeft");
-  await page.keyboard.press("ArrowRight");
-  await page.dragAndDrop(square("b2"), square("b3")); // a quiet move
-  await expect(page.getByTestId("move-4")).toBeVisible({ timeout: 30_000 });
   expect(await heard()).toEqual([]);
+  await page.keyboard.press("ArrowRight");
+  expect(await heard()).toEqual([...CAPTURE]);
+  await page.keyboard.press("ArrowRight"); // nothing to step to
+  expect(await heard()).toEqual([]);
+
+  await page.dragAndDrop(square("b2"), square("b3")); // a quiet move, and the coach's
+  await expect(page.getByTestId("move-4")).toBeVisible({ timeout: 30_000 });
+  expect(await heard()).toEqual([...MOVE, ...MOVE]);
+
+  // Clicking a move is silent, and so is → held down, after its first step.
+  await page.getByTestId("move-1").click();
+  expect(await heard()).toEqual([]);
+  for (let i = 0; i < 3; i++) await page.keyboard.down("ArrowRight");
+  await page.keyboard.up("ArrowRight");
+  await expect(page.getByRole("button", { name: "Next move" })).toBeDisabled();
+  expect(await heard()).toEqual([...CAPTURE]);
 
   await startFrom(page, MATE_IN_1);
   await page.dragAndDrop(square("a1"), square("a8"));
@@ -83,6 +81,8 @@ test("captures, checks and checkmate each make their own sound, once", async ({ 
   await page.dragAndDrop(square("g1"), square("g7"));
   await expect(page.getByTestId("move-2")).toContainText("Kxg7", { timeout: 30_000 });
   await page.waitForTimeout(BOARD_SETTLE_MS);
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowRight");
   expect(await heard()).toEqual([]);
 });
 

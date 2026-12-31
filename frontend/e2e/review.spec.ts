@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { BOARD_SETTLE_MS, square, startFrom } from "./helpers";
+import { BOARD_SETTLE_MS, recordSounds, SOUNDS, square, startFrom } from "./helpers";
 
 // White's knight can fork king and queen: Nd5+, then Nxb6.
 const FORK = "8/4k3/1q6/8/8/2N5/4P3/4K3 w - - 0 1";
@@ -17,7 +17,9 @@ async function loseTheFork(page: Page) {
 }
 
 test("resign, then see the better move, step through it and find it yourself", async ({ page }) => {
+  const heard = await recordSounds(page);
   await loseTheFork(page);
+  await heard();
   await expect(page.getByRole("button", { name: "Resign" })).toHaveCount(0);
   await expect(page.getByTestId("review-elo")).toContainText("too few moves to tell");
   await expect(page.getByTestId("review-endgame")).toContainText("too few moves");
@@ -32,8 +34,12 @@ test("resign, then see the better move, step through it and find it yourself", a
 
   // Its line, and back to the mistake.
   await page.getByRole("button", { name: "Walk me through it" }).click();
+  expect(await heard()).toEqual([]);
   await page.getByTestId("line-next").click();
   await expect(page.locator(`${square("d5")} [data-piece="wN"]`)).toBeVisible();
+  expect(await heard()).toEqual(SOUNDS.CHECK);
+  await page.keyboard.press("ArrowLeft");
+  expect(await heard()).toEqual([]);
   await page.getByRole("button", { name: "Back to the mistake" }).click();
   await expect(page.getByTestId("moment-note")).toBeVisible();
 
@@ -43,11 +49,13 @@ test("resign, then see the better move, step through it and find it yourself", a
   await page.waitForTimeout(BOARD_SETTLE_MS);
   await page.dragAndDrop(square("e1"), square("f1"));
   await expect(page.getByTestId("retry-text")).toContainText("There is better", RATED);
+  expect(await heard()).toEqual(SOUNDS.MOVE);
   await expect(page.getByTestId("retry-text")).not.toContainText("Nd5");
   await page.getByRole("button", { name: "Try again" }).click();
   await page.waitForTimeout(BOARD_SETTLE_MS);
   await page.dragAndDrop(square("c3"), square("d5"));
   await expect(page.getByTestId("retry-text")).toContainText("Nd5+ is the move", RATED);
+  expect(await heard()).toEqual(SOUNDS.CHECK);
 
   await page.getByRole("button", { name: "Back to the review" }).click();
   await expect(page.getByTestId("review")).toBeVisible();

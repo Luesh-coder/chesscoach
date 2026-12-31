@@ -36,7 +36,7 @@ Stockfish does the chess and Claude does the talking. The language model never p
   - accuracy, and grades from A to F for the opening, tactics, all moves and the endgame;
   - each of your inaccuracies, mistakes and blunders, with the better move on the board. Step through its line, see how your move is punished, or **Retry** and find the better move yourself;
   - a short summary by Claude: what went well, what to work on and one lesson.
-- **Captured pieces and sounds.** See what each side has taken and who is ahead in material. Captures, checks and checkmate each have their own sound.
+- **Captured pieces and sounds.** See what each side has taken and who is ahead in material. Every move makes a sound, yours and the coach's, and so does stepping forward through moves; captures, checks and checkmate each have their own.
 - **Your choice of display.** The *Settings* menu under the board turns click to move, the win% graph, the move ratings and the sounds on or off.
 - **Leave and come back.** Every move is saved as it's played. Unfinished games are listed on the start page, ready to continue.
 - **Deep analysis of brilliant moves.** Any brilliant move gets a walkthrough with:
