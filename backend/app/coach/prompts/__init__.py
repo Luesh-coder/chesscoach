@@ -9,7 +9,7 @@ from pathlib import Path
 
 from app.coach.levels import Band
 
-PROMPT_VERSION = 5
+PROMPT_VERSION = 6
 _DIR = Path(__file__).parent
 
 
@@ -19,6 +19,6 @@ def _read(name: str) -> str:
 
 
 def system_prompt(task: str, band: Band) -> str:
-    """The system prompt for ``task`` ("deep_narration" or "ask") at ``band``. Identical for
-    every request with the same arguments, so it can be cached."""
+    """The system prompt for ``task`` ("deep_narration", "ask" or "game_review") at ``band``.
+    Identical for every request with the same arguments, so it can be cached."""
     return "\n\n".join((_read("persona.md"), _read(f"levels/{band}.md"), _read(f"{task}.md")))

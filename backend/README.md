@@ -154,13 +154,17 @@ A session is a game against the coach (`app/api/sessions.py`):
 | Request | What it does |
 |---|---|
 | `POST /coach/sessions` | Start a game: `{user_color, opponent_rating?, rating?, pgn? or start_fen?}`. An imported PGN keeps its main line only (comments, variations and NAGs are dropped) and is rated in the background. |
-| `GET /coach/sessions/{id}` | The game with every move and its rating, and the conversation. |
+| `GET /coach/sessions` | Your games that have moves, the last played first, up to 20: colour, coach strength, moves played, last move, position and whose turn it is. `?unfinished=true` leaves out those with a result. |
+| `GET /coach/sessions/{id}` | The game with every move and its rating, and the conversation. Moves still unrated after 2 minutes lost their rating (the server stopped, say), so loading the game rates them again in the background. |
 | `GET /coach/sessions/{id}/events` | Server-sent events for background work: every move's rating (`move_rated`), and `rating_done` when an imported game is rated. |
 | `POST /coach/sessions/{id}/messages` | `{board_event}` or `{text, ply?}` (`ply`: the earlier move the question is about, 0 for the start); the reply streams as server-sent events ending with `done`. |
+| `GET /coach/sessions/{id}/review` | A finished game's review: grades and a game Elo for both sides, the player's mistakes with better moves, and the summary if it was written. 409 while the game has no result. |
+| `POST /coach/sessions/{id}/review/summary` | Claude's summary, written the first time and kept. `{summary, reason}`: `summary` is null when there is none, and `reason` says why. |
+| `POST /coach/sessions/{id}/review/retry` | `{ply, uci}`: judge a second try at the mistake made at `ply`. The game isn't changed. |
 | `GET /me`, `PATCH /me/profile` | The user and their rating, which sets the level of explanations. |
 
 Board events: `move {uci, ply?}` (playing at an earlier ply replaces the later moves),
-`coach_move {ply?}`, `deep_analysis {ply}`, `quiz_guess {ply, line_ply, uci}`. The events and
+`coach_move {ply?}`, `resign`, `deep_analysis {ply}`, `quiz_guess {ply, line_ply, uci}`. The events and
 their fields are listed in `app/api/events.py`; `frontend/src/api/events.ts` mirrors them.
 
 **The move cycle** (`app/games/play.py`). Your move is saved; then, at the same time, it is rated
@@ -176,6 +180,33 @@ check that the slider means something:
 
 ```bash
 uv run python scripts/eval_opponent.py   # self-play at 800, 1400 and 2000
+```
+
+**The game review** (`app/games/review.py`) is computed from the ratings stored with the moves, so
+it needs no engine and no LLM:
+
+- *Accuracy* is Lichess's per-move formula on the win% each move gave up, averaged over the side's
+  moves. The *opening* is the first 12 moves of each side (fewer if the pieces come off sooner),
+  the *endgame* starts when 6 or fewer knights, bishops, rooks and queens are left.
+- *Tactics* is chances found against missed and allowed. A chance is an engine line that mates, or
+  wins material by the side's second move; recaptures don't count, and nor does winning more in a
+  game that is already won. Under 3 chances there are counts but no letter.
+- The *game Elo* (`app/games/strength.py`) is the coach strength that gives up as much win% per
+  move, over the moves after the 5th where there was a choice and the game wasn't decided. It is
+  shown as a range: against itself the coach's strength fell inside it 88% of the time, but in
+  games against a person only about half the time (5 of 9), so read it as a rough guide.
+- Opening names (`app/games/openings.py`) are matched by position, so transpositions get the
+  right name.
+
+Claude's summary (`app/coach/review.py`) words a few sentences on top. It goes through the claim
+checker below, with one repair request; a part that still fails is dropped. It is kept in
+`explanations`, so opening the review again costs nothing, and it counts as one daily turn.
+
+To measure the Elo scale again (after changing how the coach picks moves, say), run this and copy
+the constants it prints into `strength.py`. It takes about 20 minutes with 8 engines:
+
+```bash
+STOCKFISH_POOL_SIZE=8 uv run python scripts/eval_game_elo.py --out losses.json
 ```
 
 **Deep analysis** (`app/coach/deep.py`). A click sends `walkthrough` straight from

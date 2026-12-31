@@ -233,6 +233,8 @@ _POS_1_FEN = re.compile(r"[Pp]osition[^\n]* \(pos 1\): (.+?), (?:white|black) to
 def _default_reply(request: LLMRequest) -> LLMResponse | dict[str, Any] | str:
     if request.route == "narration":
         return {"headline": "", "steps": [], "takeaway": ""}
+    if request.route == "review":
+        return {"overview": NOT_CONNECTED, "went_well": "", "work_on": "", "lesson": ""}
     return _fake_answer(request)
 
 

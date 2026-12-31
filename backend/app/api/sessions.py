@@ -1,11 +1,16 @@
 """Coach sessions: a game against the coach, with ratings, walkthroughs and questions.
 
 ``POST /coach/sessions``                 start one, from the start position, a FEN or a PGN.
+``GET /coach/sessions``                   the player's games, the last played first.
 ``GET /coach/sessions/{id}``              its state: the game, every move with its rating, and
                                           the conversation.
 ``GET /coach/sessions/{id}/events``       server-sent events for work in the background: every
                                           move's rating (``move_rated``), and ``rating_done``
                                           when an imported game is rated.
+``GET /coach/sessions/{id}/review``       a finished game's review: grades, a game Elo, and the
+                                          player's mistakes with better moves.
+``POST .../{id}/review/summary``          Claude's summary of the review, written once.
+``POST .../{id}/review/retry``            the player's second try at one of the mistakes.
 ``POST /coach/sessions/{id}/messages``    a question (``text``, with ``ply`` when it is
                                           about an earlier move) or a board event; the reply
                                           streams as server-sent events (``app.api.events``),
@@ -17,13 +22,13 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 import chess
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette import EventSourceResponse
 
@@ -36,10 +41,20 @@ from app.coach.levels import Level
 from app.coach.loop import AskTurn, GameContext, ask_flow
 from app.coach.quiz import quiz_result
 from app.coach.records import add_message
+from app.coach.review import retry_move, saved_summary, write_summary
 from app.games.opponent import clamp_rating
 from app.games.pgn import MAX_PGN_BYTES, PgnError, import_fen, import_pgn
-from app.games.play import GameView, PlayError, load_game, move_out, play_coach_move, play_user_move
-from app.games.rating import rate_imported_game
+from app.games.play import (
+    GameView,
+    PlayError,
+    load_game,
+    move_out,
+    play_coach_move,
+    play_user_move,
+    resign_game,
+)
+from app.games.rating import rate_unrated_moves
+from app.games.review import Review, build_review
 from app.models import CoachMessage, CoachSession, Game, GameMove, LearnerProfile
 from app.services import Services
 
@@ -49,6 +64,9 @@ Rating = Annotated[int, Field(ge=100, le=3500)]
 UCI = Annotated[str, Field(min_length=2, max_length=10)]
 HISTORY_KINDS = ("text",)
 SHOWN_KINDS = ("text", "board_event", "narration")
+LISTED_GAMES = 20
+# Still unrated after this long: the rating was lost (the server stopped, or the engine failed).
+RATING_LOST_AFTER = timedelta(minutes=2)
 
 
 # Requests
@@ -80,6 +98,10 @@ class CoachMoveEvent(BaseModel):
     ply: int | None = Field(default=None, ge=1)
 
 
+class ResignEvent(BaseModel):
+    type: Literal["resign"]
+
+
 class DeepAnalysisEvent(BaseModel):
     type: Literal["deep_analysis"]
     ply: int = Field(ge=1)
@@ -93,7 +115,8 @@ class QuizGuessEvent(BaseModel):
 
 
 BoardEvent = Annotated[
-    MoveEvent | CoachMoveEvent | DeepAnalysisEvent | QuizGuessEvent, Field(discriminator="type")
+    MoveEvent | CoachMoveEvent | ResignEvent | DeepAnalysisEvent | QuizGuessEvent,
+    Field(discriminator="type"),
 ]
 
 
@@ -135,7 +158,7 @@ async def player_level(services: Services, user_id: uuid.UUID, game: Game) -> Le
 
 def _to_move(view: GameView) -> str | None:
     board = view.board()
-    if board.is_game_over(claim_draw=True):
+    if view.game.result is not None or board.is_game_over(claim_draw=True):
         return None
     return view.role(board.turn)
 
@@ -188,7 +211,74 @@ async def session_state(services: Services, coach_session: CoachSession) -> dict
     }
 
 
+async def _rate_lost_moves(services: Services, game_id: uuid.UUID) -> None:
+    """Rate, in the background, moves whose rating never came."""
+    async with services.sessionmaker() as session:
+        lost = await session.scalar(
+            select(GameMove.ply)
+            .where(
+                GameMove.game_id == game_id,
+                GameMove.classification.is_(None),
+                GameMove.created_at < func.now() - RATING_LOST_AFTER,
+            )
+            .limit(1)
+        )
+    if lost is not None:
+        services.tasks.spawn(rate_unrated_moves(services, game_id), name=f"rate:{game_id}")
+
+
 # Endpoints
+
+
+@router.get("")
+async def list_sessions(
+    services: ServicesDep, user_id: UserDep, unfinished: bool = False
+) -> dict[str, Any]:
+    """The player's games with at least one move, the last played first; ``unfinished``: only
+    those without a result."""
+    newest = (
+        select(
+            GameMove.game_id,
+            func.max(GameMove.ply).label("plies"),
+            func.max(GameMove.created_at).label("played_at"),
+        )
+        .group_by(GameMove.game_id)
+        .subquery()
+    )
+    query = (
+        select(CoachSession, Game, GameMove, newest.c.played_at)
+        .join(Game, Game.id == CoachSession.game_id)
+        .join(newest, newest.c.game_id == Game.id)
+        .join(GameMove, (GameMove.game_id == Game.id) & (GameMove.ply == newest.c.plies))
+        .where(CoachSession.user_id == user_id)
+        .order_by(newest.c.played_at.desc(), CoachSession.id)
+        .limit(LISTED_GAMES)
+    )
+    if unfinished:
+        query = query.where(Game.result.is_(None))
+    async with services.sessionmaker() as session:
+        rows = (await session.execute(query)).all()
+    return {"sessions": [_listed(*row) for row in rows]}
+
+
+def _listed(
+    coach_session: CoachSession, game: Game, last: GameMove, played_at: datetime
+) -> dict[str, Any]:
+    board = chess.Board(last.fen_before)
+    board.push(chess.Move.from_uci(last.uci))
+    users_turn = board.turn == (game.user_color == "white")
+    return {
+        "id": str(coach_session.id),
+        "source": game.source,
+        "user_color": game.user_color,
+        "opponent_rating": game.opponent_rating,
+        "result": game.result,
+        "plies": last.ply,
+        "last_move": last.san,
+        "fen": board.fen(),
+        "to_move": None if game.result else "user" if users_turn else "coach",
+        "played_at": played_at.isoformat(),
+    }
 
 
 @router.post("", status_code=201)
@@ -250,7 +340,7 @@ async def create_session(
         await session.commit()
 
     if imported.moves:
-        services.tasks.spawn(rate_imported_game(services, game.id), name=f"rate:{game.id}")
+        services.tasks.spawn(rate_unrated_moves(services, game.id), name=f"rate:{game.id}")
     return await session_state(services, coach_session)
 
 
@@ -265,7 +355,63 @@ async def _level_for_new_game(
 async def get_session(
     session_id: uuid.UUID, services: ServicesDep, user_id: UserDep
 ) -> dict[str, Any]:
-    return await session_state(services, await _load(services, session_id, user_id))
+    coach_session = await _load(services, session_id, user_id)
+    assert coach_session.game_id is not None
+    await _rate_lost_moves(services, coach_session.game_id)
+    return await session_state(services, coach_session)
+
+
+async def _review(services: Services, coach_session: CoachSession) -> tuple[Review, Level]:
+    assert coach_session.game_id is not None
+    async with services.sessionmaker() as session:
+        view = await load_game(session, coach_session.game_id)
+    if view.game.result is None:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "not_finished", "message": "a game is reviewed once it is over"},
+        )
+    level = await player_level(services, coach_session.user_id, view.game)
+    return build_review(view), level
+
+
+@router.get("/{session_id}/review")
+async def get_review(
+    session_id: uuid.UUID, services: ServicesDep, user_id: UserDep
+) -> dict[str, Any]:
+    review, level = await _review(services, await _load(services, session_id, user_id))
+    return review.as_dict() | {"summary": await saved_summary(services, review, level)}
+
+
+@router.post("/{session_id}/review/summary")
+async def post_review_summary(
+    session_id: uuid.UUID, services: ServicesDep, user_id: UserDep
+) -> dict[str, Any]:
+    """The summary, or null when Claude can't write one (``reason`` says why)."""
+    review, level = await _review(services, await _load(services, session_id, user_id))
+    if review.unrated:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "not_rated", "message": "the game's moves are still being rated"},
+        )
+    summary, reason = await write_summary(services, review, level, user_id, session_id)
+    return {"summary": summary, "reason": reason}
+
+
+class RetryMove(BaseModel):
+    ply: int = Field(ge=1)
+    uci: UCI
+
+
+@router.post("/{session_id}/review/retry")
+async def post_review_retry(
+    session_id: uuid.UUID, body: RetryMove, services: ServicesDep, user_id: UserDep
+) -> dict[str, Any]:
+    review, _ = await _review(services, await _load(services, session_id, user_id))
+    try:
+        return await retry_move(services, review, body.ply, body.uci)
+    except EventError as exc:
+        detail = {"code": exc.code, "message": exc.message, **exc.details}
+        raise HTTPException(status_code=422, detail=detail) from None
 
 
 @router.get("/{session_id}/events")
@@ -298,6 +444,10 @@ async def post_message(
             return
         if isinstance(event, CoachMoveEvent):
             async for e in play_coach_move(services, game_id, event.ply):
+                yield e
+            return
+        if isinstance(event, ResignEvent):
+            async for e in resign_game(services, game_id):
                 yield e
             return
 

@@ -1,14 +1,25 @@
+import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { ApiError, api, send, type BoardEvent } from "../api/client";
-import type { Answer, AnswerLine, Narration, Rating, SessionState, Walkthrough } from "../api/events";
+import type { Answer, AnswerLine, Narration, Rating, RetryResult, SessionState, Walkthrough } from "../api/events";
 import type { MovePreview } from "../chips";
+import { capturesBySide, materialLead, type Played } from "../game/captures";
+import { performanceOf } from "../game/performance";
+import { momentArrows } from "../game/review";
 import { currentFen, gameReducer, initialGame, moveLabel, sideToMove, toMove, userWinPcts } from "../game/state";
+import { loadSettings, saveSetting, type Settings } from "../settings";
+import { playSound, soundFor, unlockSound } from "../sound";
 import { lineBoard } from "../walkthrough/line";
 import { answered, boardAt, startWalk, type WalkView } from "../walkthrough/stepper";
 import { AskBox, type ChatEntry, type PointRef } from "./AskBox";
 import { Board, type Arrow } from "./Board";
+import { CapturedPieces } from "./CapturedPieces";
 import { LineWalkPanel } from "./LineWalkPanel";
+import { MomentPanel } from "./MomentPanel";
 import { MoveList } from "./MoveList";
+import { PerformancePanel } from "./PerformancePanel";
+import { ReviewDetails, ReviewRows, type SummaryState } from "./ReviewPanel";
+import { SettingsMenu } from "./SettingsMenu";
 import { WalkthroughPanel } from "./WalkthroughPanel";
 import { WinGraph } from "./WinGraph";
 
@@ -32,6 +43,16 @@ interface Walk {
   narration: Narration | null;
   view: WalkView;
 }
+
+/** One of the review's mistakes on the board, or the player's second try at it. */
+interface OpenMoment {
+  index: number;
+  retry: { guess: string | null; result: RetryResult | null } | null; // guess: the position after it
+}
+
+const NO_SUMMARY: Record<string, string> = {
+  daily_limit: "You've used up the coach's words for today, so there is no written summary.",
+};
 
 /** What a request in flight is: a turn (the player's move and the coach's reply, or the coach's
  * move alone), or anything else (a question, a deep analysis, a quiz guess). */
@@ -74,10 +95,65 @@ export function GamePage({ session }: { session: SessionState }) {
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const started = useRef(false);
+  const [settings, setSettings] = useState(loadSettings);
+  // Whether the summary is open, once the player has said so; until then it opens at the end.
+  const [summaryOpen, setSummaryOpen] = useState<boolean | null>(null);
+
+  const [moment, setMoment] = useState<OpenMoment | null>(null);
+  // Whether a move played now makes a sound: not when turned off, nor once the player has left
+  // the page (the coach's reply still comes in).
+  const audible = useRef(false);
+  useEffect(() => {
+    audible.current = settings.sounds;
+    return () => {
+      audible.current = false;
+    };
+  }, [settings.sounds]);
+  useEffect(() => {
+    if (navigator.userActivation?.hasBeenActive) unlockSound();
+    window.addEventListener("pointerdown", unlockSound);
+    window.addEventListener("pointerup", unlockSound); // a touch only counts once lifted
+    window.addEventListener("keydown", unlockSound);
+    return () => {
+      window.removeEventListener("pointerdown", unlockSound);
+      window.removeEventListener("pointerup", unlockSound);
+      window.removeEventListener("keydown", unlockSound);
+    };
+  }, []);
+  const sound = useCallback((fenBefore: string, fenAfter: string) => {
+    if (audible.current) playSound(soundFor(fenBefore, fenAfter));
+  }, []);
+
+  // Stepping forward through moves makes their sounds, but not while the key is held down: they
+  // would pile up.
+  const keyHeld = useRef(false);
+  useEffect(() => {
+    const press = (event: KeyboardEvent) => {
+      keyHeld.current = event.repeat;
+    };
+    const release = () => {
+      keyHeld.current = false;
+    };
+    window.addEventListener("keydown", press, true); // before the handlers that step
+    window.addEventListener("keyup", release, true);
+    window.addEventListener("pointerdown", release, true);
+    return () => {
+      window.removeEventListener("keydown", press, true);
+      window.removeEventListener("keyup", release, true);
+      window.removeEventListener("pointerdown", release, true);
+    };
+  }, []);
+  const stepSound = useCallback(
+    (fenBefore: string, fenAfter: string) => {
+      if (!keyHeld.current) sound(fenBefore, fenAfter);
+    },
+    [sound],
+  );
 
   const run = useCallback(
     async (body: Body) => {
-      const turn = "board_event" in body && ["move", "coach_move"].includes(body.board_event.type);
+      const type = "board_event" in body ? body.board_event.type : null;
+      const turn = type === "move" || type === "coach_move";
       setRunning(turn ? "turn" : "other");
       setError(null);
       try {
@@ -89,9 +165,12 @@ export function GamePage({ session }: { session: SessionState }) {
             case "move_played": {
               const ply = event.data.ply;
               dispatch({ type: "move_played", move: event.data });
+              // The player's own made its sound when they played it.
+              if (event.data.by !== "user") sound(event.data.fen_before, event.data.fen_after);
               setSent((s) => (s && s.ply === ply ? null : s));
               setViewPly(null);
               setPreview(null);
+              setMoment(null);
               break;
             }
             case "move_rated":
@@ -99,6 +178,7 @@ export function GamePage({ session }: { session: SessionState }) {
               break;
             case "game_over":
               dispatch({ type: "game_over", over: event.data });
+              setSummaryOpen(null);
               break;
             case "walkthrough":
               setLineWalk(null);
@@ -116,7 +196,12 @@ export function GamePage({ session }: { session: SessionState }) {
               break;
             }
             case "error":
-              setError(event.data.message);
+              if (type === "coach_move" && event.data.code === "your_turn") {
+                // The coach had not finished its move when this page loaded, and has since.
+                dispatch({ type: "load", session: await api.session(session.id) });
+              } else {
+                setError(event.data.message);
+              }
               break;
           }
         }
@@ -131,7 +216,7 @@ export function GamePage({ session }: { session: SessionState }) {
         setStatus(null);
       }
     },
-    [session.id, quizOn],
+    [session.id, quizOn, sound],
   );
 
   useEffect(() => {
@@ -141,11 +226,11 @@ export function GamePage({ session }: { session: SessionState }) {
     void run(next);
   }, [running, run]);
 
-  // A new game where the coach has White: it opens.
+  // The coach is to move: it opens a new game, or the player left before it had replied.
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    if (session.game.source === "play" && session.game.moves.length === 0 && session.game.to_move === "coach") {
+    if (session.game.source === "play" && session.game.to_move === "coach") {
       void run({ board_event: { type: "coach_move" } });
     }
   }, [session, run]);
@@ -174,6 +259,93 @@ export function GamePage({ session }: { session: SessionState }) {
   const about =
     shownPly < plies ? (selectedMove ? moveLabel(selectedMove) : "the starting position") : null;
 
+  // The review of a finished game, once its last moves are rated. Playing on from an earlier move
+  // makes it a different game: another key, and no review until that one is over.
+  const performance = performanceOf(game.moves);
+  const reviewOpen = summaryOpen ?? game.result !== null;
+  const rated = performance.user.pending + performance.other.pending === 0;
+  const lastMove = game.moves[plies - 1];
+  const reviewed = [session.id, plies, lastMove?.uci, lastMove?.fen_before, game.result];
+  const { data: review, isError: reviewFailed } = useQuery({
+    queryKey: ["review", ...reviewed],
+    queryFn: () => api.review(session.id),
+    enabled: game.result !== null && rated && plies > 0,
+    staleTime: Infinity,
+    gcTime: 0,
+  });
+  const written = useQuery({
+    queryKey: ["review-summary", ...reviewed],
+    queryFn: () => api.reviewSummary(session.id),
+    enabled: reviewOpen && review !== undefined && review.summary === null,
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
+  });
+  const summary = review?.summary ?? written.data?.summary;
+  const summaryState: SummaryState = summary
+    ? { kind: "ready", summary }
+    : written.data || written.error
+      ? { kind: "none", why: NO_SUMMARY[written.data?.reason ?? ""] ?? "The coach couldn't write a summary this time." }
+      : { kind: "writing" };
+  const shownMoment = moment ? review?.moments[moment.index] : undefined;
+
+  const openMoment = useCallback(
+    (index: number) => {
+      const ply = review?.moments[index]?.ply;
+      if (ply === undefined) return;
+      setPreview(null);
+      setMoment({ index, retry: null });
+      setViewPly(ply === plies ? null : ply); // questions to the coach are about this move
+    },
+    [review, plies],
+  );
+
+  function tryMove(uci: string, fenAfter: string): boolean {
+    if (!moment?.retry || moment.retry.guess || !shownMoment) return false;
+    const { index } = moment;
+    // Only while this try is still the one on the board.
+    const update = (retry: OpenMoment["retry"]) =>
+      setMoment((m) => (m?.index === index && m.retry?.guess === fenAfter ? { index, retry } : m));
+    setMoment({ index, retry: { guess: fenAfter, result: null } });
+    sound(shownMoment.fen, fenAfter);
+    setError(null);
+    api.retryMove(session.id, shownMoment.ply, uci).then(
+      (result) => update({ guess: fenAfter, result }),
+      (e) => {
+        update({ guess: null, result: null });
+        setError(e instanceof ApiError ? e.message : "The connection to the coach failed.");
+      },
+    );
+    return true;
+  }
+
+  // Step through the game's positions. A walkthrough and the review's mistakes have their own
+  // steps, and their own keys.
+  const stepping = !walk && !lineWalk && !shownMoment;
+  const step = useCallback(
+    (by: 1 | -1) => {
+      const ply = Math.max(0, shownPly + by);
+      setPreview(null);
+      setViewPly(ply >= plies ? null : ply);
+      const move = by === 1 ? game.moves[shownPly] : undefined;
+      if (move) stepSound(move.fen_before, move.fen_after);
+    },
+    [shownPly, plies, game.moves, stepSound],
+  );
+  useEffect(() => {
+    if (!stepping) return;
+    function key(event: KeyboardEvent) {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const { target } = event;
+      if (target instanceof HTMLTextAreaElement) return;
+      if (target instanceof HTMLInputElement && target.type !== "checkbox") return;
+      if (event.key === "ArrowLeft") step(-1);
+      if (event.key === "ArrowRight") step(1);
+    }
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [stepping, step]);
+
   function ask(text: string) {
     setChat((c) => [...c, { role: "user", text, positions: {}, about: about ?? undefined }]);
     void run(about === null ? { text } : { text, ply: shownPly });
@@ -190,13 +362,15 @@ export function GamePage({ session }: { session: SessionState }) {
     }
     const body = { board_event: { type: "move" as const, uci, ply: shownPly + 1 } };
     setSent({ ply: shownPly + 1, uci, fen: fenAfter });
+    sound(fen, fenAfter);
     if (running) queued.current = body;
     else void run(body);
     return true;
   }
 
-  function quizGuess(uci: string): boolean {
+  function quizGuess(uci: string, fenAfter: string): boolean {
     if (!walk || walk.view.awaiting === null || busy) return false;
+    sound(boardAt(walk.data, walk.view).fen, fenAfter);
     void run({
       board_event: { type: "quiz_guess", ply: walk.data.game_ply, line_ply: walk.view.awaiting, uci },
     });
@@ -226,7 +400,7 @@ export function GamePage({ session }: { session: SessionState }) {
   // The mode keys the board: react-chessboard keeps its own idea of who moved last, and any
   // queued premove, which a jump to another position must reset.
   let board: {
-    mode: "preview" | "walk" | "line" | "history" | "live" | "over";
+    mode: "preview" | "walk" | "line" | "moment" | "retry" | "history" | "live" | "over";
     fen: string;
     arrows: Arrow[];
     highlights: string[];
@@ -241,6 +415,11 @@ export function GamePage({ session }: { session: SessionState }) {
     board = { mode: "walk", fen: at.fen, arrows: [], highlights: [], lastMove: at.lastMove, onMove: walk.view.awaiting !== null ? quizGuess : undefined };
   } else if (lineWalk) {
     board = { mode: "line", highlights: [], ...lineBoard(lineWalk.line, lineWalk.index) };
+  } else if (shownMoment && moment?.retry) {
+    const { guess } = moment.retry;
+    board = { mode: "retry", fen: guess ?? shownMoment.fen, arrows: [], highlights: [], lastMove: null, onMove: guess ? undefined : tryMove };
+  } else if (shownMoment) {
+    board = { mode: "moment", fen: shownMoment.fen, arrows: momentArrows(shownMoment), highlights: [], lastMove: null };
   } else if (shownPly < plies) {
     // An earlier position: playing from it replaces the moves after it.
     const fen = currentFen(game, shownPly);
@@ -262,9 +441,33 @@ export function GamePage({ session }: { session: SessionState }) {
     };
   }
 
+  // What has been taken in the position shown; nothing over a board that isn't the game's.
+  const otherColor = game.userColor === "white" ? "black" : "white";
+  const gameShown = board.mode !== "preview" && board.mode !== "walk" && board.mode !== "line";
+  const shownMoves: Played[] = gameShown ? game.moves.slice(0, shownMoment ? shownMoment.ply - 1 : shownPly) : [];
+  if (gameShown && shownPly === plies && sent) {
+    shownMoves.push({ fen_before: currentFen(game), fen_after: sent.fen }); // not confirmed yet
+  }
+  const taken = capturesBySide(shownMoves);
+  const lead = gameShown ? materialLead(shownMoment?.fen ?? board.fen, game.userColor) : 0;
+
+  const otherName = session.game.source === "play" ? "Coach" : "Opponent";
+
+  function change(name: keyof Settings, on: boolean) {
+    setSettings((s) => ({ ...s, [name]: on }));
+    saveSetting(name, on);
+  }
+
   return (
     <main className="game">
       <div className="board-column">
+        <CapturedPieces
+          who={`the ${otherName.toLowerCase()}`}
+          color={game.userColor}
+          pieces={taken[otherColor]}
+          lead={-lead}
+          testId="taken-by-other"
+        />
         <Board
           key={board.mode}
           fen={board.fen}
@@ -274,7 +477,33 @@ export function GamePage({ session }: { session: SessionState }) {
           lastMove={board.lastMove}
           onMove={board.onMove}
           premoves={board.mode === "live" && board.onMove !== undefined}
+          clickToMove={settings.clickToMove}
         />
+        <CapturedPieces who="you" color={otherColor} pieces={taken[game.userColor]} lead={lead} testId="taken-by-user" />
+        <div className="board-controls">
+          {stepping && (
+            <>
+              <button type="button" aria-label="Previous move" title="Previous move (←)" disabled={shownPly === 0} onClick={() => step(-1)}>
+                ←
+              </button>
+              <button type="button" aria-label="Next move" title="Next move (→)" disabled={shownPly >= plies} onClick={() => step(1)}>
+                →
+              </button>
+            </>
+          )}
+          {session.game.source === "play" && !game.result && game.moves.some((move) => move.by === "user") && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                if (window.confirm("Resign this game?")) void run({ board_event: { type: "resign" } });
+              }}
+            >
+              Resign
+            </button>
+          )}
+          <SettingsMenu settings={settings} onChange={change} />
+        </div>
         <div className="board-status" data-testid="board-status">
           {preview ? (
             <button type="button" onClick={() => setPreview(null)}>
@@ -282,6 +511,8 @@ export function GamePage({ session }: { session: SessionState }) {
             </button>
           ) : lineWalk && !walk ? (
             "The coach's line: step through it with ← and →"
+          ) : shownMoment ? (
+            moment?.retry ? "Your turn: find a better move" : "Red: your move. Green: the better one."
           ) : game.result ? (
             `Game over: ${game.result} (${game.termination?.replace(/_/g, " ")})`
           ) : viewPly !== null && viewPly < plies ? (
@@ -310,8 +541,10 @@ export function GamePage({ session }: { session: SessionState }) {
             title={lineWalk.title}
             positions={lineWalk.positions}
             index={lineWalk.index}
-            other={session.game.source === "play" ? "Coach" : "Opponent"}
+            other={otherName}
             onIndex={(index) => {
+              const { line, index: from } = lineWalk;
+              if (index === from + 1) stepSound(lineBoard(line, from).fen, lineBoard(line, index).fen);
               setPreview(null);
               setLineWalk({ ...lineWalk, index });
             }}
@@ -320,6 +553,7 @@ export function GamePage({ session }: { session: SessionState }) {
               setLineWalk(null);
               setPreview(null);
             }}
+            back={shownMoment ? "Back to the mistake" : undefined}
           />
         ) : walk ? (
           <WalkthroughPanel
@@ -327,6 +561,9 @@ export function GamePage({ session }: { session: SessionState }) {
             narration={walk.narration}
             view={walk.view}
             onView={(view) => {
+              if (view.index === walk.view.index + 1) {
+                stepSound(boardAt(walk.data, walk.view).fen, boardAt(walk.data, view).fen);
+              }
               setPreview(null);
               setQuizOn(view.quiz);
               setWalk({ ...walk, view });
@@ -337,12 +574,60 @@ export function GamePage({ session }: { session: SessionState }) {
               setPreview(null);
             }}
           />
+        ) : shownMoment && review && moment ? (
+          <MomentPanel
+            moment={shownMoment}
+            index={moment.index}
+            count={review.moments.length}
+            positions={review.positions}
+            retry={moment.retry && { result: moment.retry.result, checking: moment.retry.guess !== null }}
+            onIndex={openMoment}
+            onRetry={() => {
+              setPreview(null);
+              setMoment({ index: moment.index, retry: { guess: null, result: null } });
+            }}
+            onShow={() => setMoment({ index: moment.index, retry: null })}
+            onLine={(which) => {
+              const line = which === "better" ? shownMoment.better_line : shownMoment.punish_line;
+              if (!line) return;
+              setPreview(null);
+              setLineWalk({ line, title: shownMoment.note, positions: review.positions, index: 0 });
+            }}
+            onChip={showChip}
+            onClose={() => {
+              setMoment(null);
+              setPreview(null);
+              setViewPly(null);
+            }}
+          />
         ) : (
           <>
-            <WinGraph pcts={userWinPcts(game)} selected={shownPly} onSelect={setViewPly} />
+            {settings.winGraph && <WinGraph pcts={userWinPcts(game)} selected={shownPly} onSelect={setViewPly} />}
+            {(settings.ratings || game.result) && (
+              <PerformancePanel
+                {...performance}
+                otherName={otherName}
+                open={reviewOpen}
+                onToggle={() => setSummaryOpen(!reviewOpen)}
+                title={game.result ? "Game review" : undefined}
+                rows={review && <ReviewRows review={review} />}
+              >
+                {reviewFailed && <p className="check">The review couldn't be loaded. Reload the page to try again.</p>}
+                {review && (
+                  <ReviewDetails
+                    review={review}
+                    summary={summaryState}
+                    strength={session.game.source === "play" ? session.game.opponent_rating : null}
+                    onChip={showChip}
+                    onMoment={openMoment}
+                  />
+                )}
+              </PerformancePanel>
+            )}
             <MoveList
               moves={game.moves}
               selected={shownPly}
+              ratings={settings.ratings}
               onSelect={(ply) => {
                 setPreview(null);
                 setViewPly(ply === plies ? null : ply);

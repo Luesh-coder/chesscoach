@@ -40,6 +40,7 @@ from app.coach.levels import Level
 from app.coach.llm import LLMRequest, LLMResponse, ToolUse
 from app.coach.prompts import PROMPT_VERSION, system_prompt
 from app.coach.records import add_message, record_usage
+from app.games.lines import line_out
 from app.services import Services
 from app.tools.context import TurnContext
 from app.tools.registry import registry
@@ -325,24 +326,15 @@ def expand(draft: Draft, positions: dict[int, str], user_color: str) -> dict[str
             return None
         return {"fen": positions[board.pos], "arrows": board.arrows, "highlights": board.highlights}
 
-    def line_out(line: Line | None) -> dict[str, Any] | None:
+    def answer_line(line: Line | None) -> dict[str, Any] | None:
         if line is None:
             return None
-        board = chess.Board(positions[line.pos])
-        start_fen, steps = board.fen(), []
-        for san, note in zip(line.moves, line.notes, strict=True):
-            move = board.parse_san(san)
-            white = board.turn == chess.WHITE
-            by = "user" if white == (user_color == "white") else "coach"
-            step = {"san": board.san(move), "uci": move.uci(), "by": by}
-            board.push(move)
-            steps.append({**step, "fen": board.fen(), "note": note})
-        return {"start_fen": start_fen, "steps": steps}
+        return line_out(positions[line.pos], line.moves, line.notes, user_color)
 
     return {
         "summary": draft.summary,
         "points": [
-            {"text": p.text, "board": board_out(p.board), "line": line_out(p.line)}
+            {"text": p.text, "board": board_out(p.board), "line": answer_line(p.line)}
             for p in draft.points
         ],
         "next_step": draft.next_step,

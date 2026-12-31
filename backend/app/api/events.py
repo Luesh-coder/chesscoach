@@ -10,7 +10,7 @@ move_played ``{ply, san, uci, by, fen_before, fen_after, rating}``: a move was a
 move_rated  ``{ply, uci, fen_before, classification, mover_win_pct_before,
             mover_win_pct_after, brilliant, best_move, sacrifice}``: evaluate_move's
             judgement of a move.
-game_over   ``{result, termination}``.
+game_over   ``{result, termination}`` (``termination`` is "resignation" when the player resigned).
 rating_done ``{game_id}``: every imported move has been rated.
 walkthrough deep_analysis's output (``move``, ``mover``, ``verdict``, ``sacrifice``, ``threat``,
             ``defences``, ``line``, ``conversion``, ``payoff``, ``key_moments``, ...) plus

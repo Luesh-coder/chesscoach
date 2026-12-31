@@ -248,6 +248,91 @@ export interface SessionState {
   messages: SessionMessage[];
 }
 
+// GET /coach/sessions/{id}/review: see backend/app/games/review.py
+
+/** A range on the coach's strength scale, 600 to 2400; null: too few moves to tell. */
+export interface GameElo {
+  low: number | null; // 600: or weaker
+  high: number | null; // 2400: or stronger
+}
+
+export interface PhaseGrade {
+  grade: string | null; // A to F
+  score: number | null; // 0 to 100
+  reason: "not_reached" | "custom_start" | "no_moves" | "too_few_moves" | "too_few_chances" | null;
+}
+
+export interface TacticsGrade extends PhaseGrade {
+  found: number;
+  missed: number;
+  allowed: number;
+}
+
+export interface ReviewSide {
+  elo: GameElo;
+  accuracy: number | null;
+  grades: { opening: PhaseGrade; tactics: TacticsGrade; moves: PhaseGrade; endgame: PhaseGrade };
+}
+
+/** One of the player's inaccuracies, mistakes or blunders. */
+export interface ReviewMoment {
+  ply: number;
+  pos: number;
+  label: string;
+  classification: Classification;
+  tactic: "found" | "missed" | "allowed" | null;
+  note: string; // moves as tags, whose positions are the review's
+  fen: string; // before the move
+  played: { san: string; uci: string };
+  best: { san: string; uci: string };
+  win_pct_before: number;
+  win_pct_after: number;
+  better_line: AnswerLine;
+  punish_line: AnswerLine | null; // the move played, then the reply that shows what was wrong
+}
+
+export interface ReviewSummary {
+  overview: string;
+  went_well: string;
+  work_on: string;
+  lesson: string;
+  check_status: CheckStatus;
+  positions: Record<string, string>;
+}
+
+export interface GameReview {
+  result: string;
+  termination: string;
+  unrated: number;
+  opening: { eco: string; name: string } | null;
+  user: ReviewSide;
+  other: ReviewSide;
+  moments: ReviewMoment[];
+  positions: Record<string, string>;
+  summary: ReviewSummary | null; // null: not written yet
+}
+
+export interface RetryResult {
+  correct: boolean;
+  guess: { san: string; uci: string; mover_win_pct: number; classification: Classification };
+  text: string;
+}
+
+// GET /coach/sessions
+
+export interface ListedSession {
+  id: string;
+  source: "play" | "pgn";
+  user_color: Side;
+  opponent_rating: number;
+  result: string | null;
+  plies: number;
+  last_move: string;
+  fen: string; // after the last move
+  to_move: "user" | "coach" | null;
+  played_at: string;
+}
+
 export interface Me {
   id: string;
   display_name: string;
