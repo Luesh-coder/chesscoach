@@ -13,10 +13,13 @@ interface Props {
   onIndex: (index: number) => void;
   onChip: (preview: MovePreview) => void;
   onClose: () => void;
+  back?: string; // where closing leads
 }
 
 /** "Walk me through it": the coach takes over the board and steps through an engine line. */
-export function LineWalkPanel({ line, title, positions, index, other, onIndex, onChip, onClose }: Props) {
+export function LineWalkPanel(props: Props) {
+  const { line, title, positions, index, other, onIndex, onChip, onClose, back = "Back to the game" } = props;
+
   useEffect(() => {
     function key(event: KeyboardEvent) {
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
@@ -36,7 +39,7 @@ export function LineWalkPanel({ line, title, positions, index, other, onIndex, o
       <header>
         <h2>The coach's line</h2>
         <button type="button" onClick={onClose}>
-          Back to the game
+          {back}
         </button>
       </header>
 

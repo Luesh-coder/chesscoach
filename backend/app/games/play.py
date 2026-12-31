@@ -161,6 +161,13 @@ def _resolve_ply(view: GameView, ply: int | None) -> int:
     return ply
 
 
+def _is_over(view: GameView, ply: int, board: chess.Board) -> bool:
+    """Whether no move can be played at ``ply``, from ``board``. A resigned game is over at its
+    end only: playing from an earlier move takes the resignation back (``_truncate``)."""
+    resigned = view.game.result is not None and ply > len(view.moves)
+    return resigned or board.is_game_over(claim_draw=True)
+
+
 # Rating
 
 
@@ -247,9 +254,9 @@ async def _coach_turn(services: Services, game_id: uuid.UUID, emit: Emit) -> Non
     async with services.sessionmaker() as session:
         view = await load_game(session, game_id)
         board = view.board()
-        if board.is_game_over(claim_draw=True) or view.role(board.turn) != "coach":
-            return
         ply = len(view.moves) + 1
+        if _is_over(view, ply, board) or view.role(board.turn) != "coach":
+            return
         # Urgent: the player waits for this move, and not for ratings queued before it.
         async with services.engines.take(1, urgent=True):
             pick = await pick_reply(
@@ -277,7 +284,7 @@ async def play_user_move(
             view = await load_game(session, game_id)
             ply = _resolve_ply(view, ply)
             board = view.board(ply - 1)
-            if board.is_game_over(claim_draw=True):
+            if _is_over(view, ply, board):
                 raise PlayError("game_over", "the game is over in this position")
             if view.role(board.turn) != "user":
                 raise PlayError("not_your_turn", "it is the coach's move")
@@ -311,6 +318,21 @@ async def play_user_move(
             rate_in_background(services, game_id, ply, row.fen_before, row.uci)
 
 
+async def resign_game(services: Services, game_id: uuid.UUID) -> AsyncIterator[Event]:
+    """The player gives up a game against the coach."""
+    async with services.game_lock(str(game_id)), services.sessionmaker() as session:
+        view = await load_game(session, game_id)
+        game = view.game
+        if game.source != "play" or not any(row.by == "user" for row in view.moves):
+            raise PlayError("cannot_resign", "there is no game against the coach to resign yet")
+        if _is_over(view, len(view.moves) + 1, view.board()):
+            raise PlayError("game_over", "the game is already over")
+        game.result = "0-1" if view.user_color == chess.WHITE else "1-0"
+        game.termination = "resignation"
+        await session.commit()
+    yield game_over_event(game)
+
+
 async def play_coach_move(
     services: Services, game_id: uuid.UUID, ply: int | None = None
 ) -> AsyncIterator[Event]:
@@ -321,7 +343,7 @@ async def play_coach_move(
             view = await load_game(session, game_id)
             ply = _resolve_ply(view, ply)
             board = view.board(ply - 1)
-            if board.is_game_over(claim_draw=True):
+            if _is_over(view, ply, board):
                 raise PlayError("game_over", "the game is over in this position")
             if view.role(board.turn) != "coach":
                 raise PlayError("your_turn", "it is your move")

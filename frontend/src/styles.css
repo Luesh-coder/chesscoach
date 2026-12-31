@@ -80,6 +80,22 @@ button { font: inherit; cursor: pointer; }
 .performance .badge { display: inline-block; min-width: 1.5rem; }
 .performance .correct th, .performance .correct td { font-weight: 600; border-bottom: 1px solid var(--line); }
 
+.grade { display: inline-block; min-width: 1.4em; border-radius: 4px; color: #fff; font-weight: 700; text-align: center; }
+.grade-A { background: #2e7d32; }
+.grade-B { background: #4f7f3c; }
+.grade-C { background: #8f6b00; }
+.grade-D { background: #b84a00; }
+.grade-F { background: var(--bad); }
+.grade-note { color: var(--muted); font-size: 0.8rem; }
+.review { display: grid; gap: 0.75rem; margin-top: 0.75rem; }
+.review p { margin: 0; }
+.review h3 { margin: 0; font-size: 1rem; }
+.moments { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.2rem; max-height: 14rem; overflow-y: auto; }
+.moments button { width: 100%; display: flex; align-items: baseline; gap: 0.5rem; border: none; background: none; border-radius: 4px; padding: 0.25rem 0.4rem; text-align: left; }
+.moments button:hover, .moments button:focus-visible { background: #e4eef0; }
+.moments .grade-note { margin-left: auto; }
+.actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+
 .win-graph, .win-chart { width: 100%; background: #fff; border: 1px solid var(--line); border-radius: 8px; }
 .midline { stroke: var(--line); stroke-dasharray: 3 3; }
 .trend { fill: none; stroke: var(--teal); stroke-width: 2; }

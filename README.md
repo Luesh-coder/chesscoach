@@ -31,6 +31,11 @@ Stockfish does the chess and Claude does the talking. The language model never p
 - **Familiar board controls.** Hold a piece to see where it can go, or click it and then its square. Right-click to mark squares and right-drag to draw arrows. Step through the game with ← and →, choose the piece when a pawn promotes, and see at a glance which king is in check.
 - **Live move ratings.** Each move, yours and the coach's, is rated as it's played: *brilliant*, *best*, *good*, *inaccuracy*, *mistake* or *blunder*. It uses Lichess's win% formula and thresholds.
 - **Performance summary.** For you and the coach: how many moves got each rating, and the percentage that were correct (*brilliant*, *best* or *good*). Open it at any time; it opens by itself when the game ends.
+- **Game review.** When a game ends, by checkmate, a draw or your resignation, you see:
+  - a game Elo for you and the coach, as a range on the coach's own strength scale. It is a rough estimate from one game, not a Chess.com or Lichess rating;
+  - accuracy, and grades from A to F for the opening, tactics, all moves and the endgame;
+  - each of your inaccuracies, mistakes and blunders, with the better move on the board. Step through its line, see how your move is punished, or **Retry** and find the better move yourself;
+  - a short summary by Claude: what went well, what to work on and one lesson.
 - **Captured pieces and sounds.** See what each side has taken and who is ahead in material. Captures, checks and checkmate each have their own sound.
 - **Your choice of display.** The *Settings* menu under the board turns click to move, the win% graph, the move ratings and the sounds on or off.
 - **Leave and come back.** Every move is saved as it's played. Unfinished games are listed on the start page, ready to continue.
@@ -222,7 +227,7 @@ All settings come from environment variables. Each one is optional and has a def
 | `REDIS_URL` | `redis://localhost:6379/0` | Tool-result cache and daily quota |
 | `COACH_LLM` | `fake` | `fake` (no credentials) or `anthropic` (real Claude) |
 | `ANTHROPIC_API_KEY` | — | Needed when `COACH_LLM=anthropic` (or sign in with `ant auth login`) |
-| `COACH_MODELS` | `narration=claude-opus-5-5,ask=claude-opus-5-5` | Model for each route, as `route=model,...` |
+| `COACH_MODELS` | `narration=claude-opus-5-5,ask=claude-opus-5-5,review=claude-opus-5-5` | Model for each route, as `route=model,...` |
 | `COACH_EFFORT` | `medium` | Claude effort level: `low`, `medium`, `high`, `xhigh` or `max` |
 | `DAILY_LLM_TURNS` | `200` | Claude calls (narrations and questions) allowed per user per day |
 | `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Allowed browser origins |
@@ -268,6 +273,8 @@ The e2e test starts the backend and the dev server itself if they aren't already
 | `eval_motifs.py` | Precision of the motif detectors against Lichess's puzzle tags |
 | `eval_brilliance.py` | The "brilliant" label and `deep_analysis` on puzzles from the bank |
 | `eval_opponent.py` | The coach's playing strength by self-play at several ratings |
+| `eval_game_elo.py` | The win% the coach gives up per move at each strength, by self-play: the scale behind the game Elo |
+| `build_openings.py` | Rebuilds the opening names from Lichess's list |
 | `eval_narration.py` | Narration quality with real Claude (`--yes`, costs about $1) or the fake LLM (`--fake`) |
 
 Examples:
@@ -287,10 +294,13 @@ uv run python scripts/eval_narration.py --fake
 | `GET /coach/sessions/{id}` | The game, every move with its rating, and the conversation |
 | `GET /coach/sessions/{id}/events` | Server-sent events for background work: move ratings (`move_rated`), for played and imported games |
 | `POST /coach/sessions/{id}/messages` | Send `{board_event}` or `{text, ply?}`, where `ply` is the earlier move the question is about (0: the start). The reply streams as server-sent events and ends with `done` |
+| `GET /coach/sessions/{id}/review` | A finished game's review: grades, game Elo, and the player's mistakes with better moves |
+| `POST /coach/sessions/{id}/review/summary` | Claude's summary of the review, written once and then kept |
+| `POST /coach/sessions/{id}/review/retry` | `{ply, uci}`: judge a second try at a mistake |
 | `GET /me`, `PATCH /me/profile` | The current user and their rating |
 | `GET /healthz` | Liveness check |
 
-**Board events:** `move`, `coach_move`, `deep_analysis` and `quiz_guess`.
+**Board events:** `move`, `coach_move`, `resign`, `deep_analysis` and `quiz_guess`.
 **Streamed events:** `status`, `move_played`, `move_rated`, `game_over`, `rating_done`, `walkthrough`, `narration`, `text`, `quiz_result`, `error` and `done`.
 
 `backend/app/api/events.py` defines the event shapes and `frontend/src/api/events.ts` mirrors them. Change both together.
@@ -304,12 +314,13 @@ Built:
 - [x] Deep-analysis walkthroughs narrated by Claude, with a quiz
 - [x] Ask the coach, with tool use and a claim checker
 - [x] PGN and FEN import with background rating
+- [x] Game review: better moves, grades and a game Elo
 
 Next:
 
 - [ ] Finish and test the web client
 - [ ] An evaluation suite for the correctness of answers to questions
-- [ ] Game import from Lichess and Chess.com, and game review sessions
+- [ ] Game import from Lichess and Chess.com, and a list of finished games
 - [ ] A skill graph and learner model, with drills and spaced repetition
 - [ ] Lessons, onboarding and a weekly training plan
 - [ ] Human-like play at low ratings (Maia)
@@ -322,6 +333,7 @@ The project's own license isn't decided yet. Dependencies were chosen with licen
 - **python-chess** is GPL-3.0+.
 - **The motif detectors** are written from scratch. No AGPL-licensed Lichess tagger code is used; only Lichess's theme *names* are reused.
 - **The Lichess puzzle database** is CC0.
+- **The opening names** (`backend/app/games/openings.tsv`) come from [lichess-org/chess-openings](https://github.com/lichess-org/chess-openings), which is CC0.
 - **The client** uses react-chessboard (MIT) and chess.js (BSD-2) rather than chessground (GPL-3.0).
 
 ## Further documentation

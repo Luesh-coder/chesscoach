@@ -17,7 +17,11 @@ Effort = Literal["low", "medium", "high", "xhigh", "max"]
 DEFAULT_MODEL = "claude-opus-5-5"
 # Which model serves each kind of LLM call (design §4.5, model routing). One model for now;
 # cheaper models can take routine routes later without touching the code.
-DEFAULT_MODELS: Mapping[str, str] = {"narration": DEFAULT_MODEL, "ask": DEFAULT_MODEL}
+DEFAULT_MODELS: Mapping[str, str] = {
+    "narration": DEFAULT_MODEL,
+    "ask": DEFAULT_MODEL,
+    "review": DEFAULT_MODEL,
+}
 DEFAULT_CORS_ORIGINS = ("http://localhost:5173", "http://127.0.0.1:5173")
 
 

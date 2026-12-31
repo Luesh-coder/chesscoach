@@ -154,6 +154,8 @@ class Services:
     warmups: dict[tuple[str, str], asyncio.Task[Any]] = field(default_factory=dict, repr=False)
     # Games whose unrated moves are being rated, by game id (see games.rating).
     rating_games: set[uuid.UUID] = field(default_factory=set, repr=False)
+    # Review summaries being written, by their key (see coach.review).
+    summaries: dict[str, asyncio.Task[Any]] = field(default_factory=dict, repr=False)
     _game_locks: dict[str, asyncio.Lock] = field(default_factory=dict, init=False, repr=False)
 
     def __post_init__(self) -> None:

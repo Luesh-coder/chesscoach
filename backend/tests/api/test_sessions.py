@@ -1,34 +1,18 @@
 """The coach API end to end, with a fake engine and the fake LLM."""
 
-import contextlib
 import json
 import uuid
 from datetime import timedelta
 
 import chess
-import httpx
 import pytest
 from sqlalchemy import func, select, update
 
-from app.main import create_app
 from app.models import CoachSession, Game, GameMove, User
 from tests.games.fakes import FlatAnalyser, make_game
 from tests.tools.deep.scripted import KBGVT, KBGVT_LINE, ScriptedAnalyser, script_line
 
 pytestmark = pytest.mark.db
-
-
-@pytest.fixture
-async def client(services):
-    @contextlib.asynccontextmanager
-    async def test_services(settings):
-        yield services
-
-    app = create_app(services.settings, services_factory=test_services)
-    async with app.router.lifespan_context(app):
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            yield client
 
 
 def parse_sse(text):
