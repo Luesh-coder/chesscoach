@@ -113,7 +113,7 @@ A text that fails gets one repair request. If it still fails, the player sees th
 ## Repository layout
 
 ```
-chesscoach/
+Zugcoach/
 ├── backend/
 │   ├── app/
 │   │   ├── api/          # FastAPI routes and SSE event definitions
