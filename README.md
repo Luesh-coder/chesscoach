@@ -1,4 +1,4 @@
-# Chesscoach
+# Zugcoach
 
 An AI chess coach you play against. Every move is rated as you play it, brilliant moves get a step-by-step walkthrough, and you can ask the coach questions about the game in plain language.
 
